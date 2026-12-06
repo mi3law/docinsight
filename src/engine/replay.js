@@ -8,15 +8,18 @@
 // Mutations: is {ibi, s} · ds {si, ei} (inclusive, 1-based, UTF-16 units) · mlti {mts} · as {st, si, ei, sm} ·
 // suggestions iss, dss, msfd, usfd, sas, ras, astss · rplc / rvrt {snapshot} · nm {nmr: [_, tabId], …inner} ·
 // tab lifecycle ac, ucp, mkch, dc. The default tab is t.0.
+// One extension of DocInsight's own, used by the Slides adapter (slides.js): an `is` may carry `cp: [tabId, ibi]`, the
+// place in another tab holding the same text, when the insertion is a copy of existing text (a duplicated slide or text
+// box). The copy keeps the original characters' origin, as an internal move does, and counts nothing new.
 
 export const NONE = 0x7fffffff;           // "not deleted" / "no cursor yet"
 export const DEFAULT_TAB = 't.0';
 
 // Character flags.
-export const CF = Object.freeze({ SUGG: 1, SUGGDEL: 2, OBJECT: 4, RESTORED: 8, MOVED: 16, PLACEHOLDER: 32 });
+export const CF = Object.freeze({ SUGG: 1, SUGGDEL: 2, OBJECT: 4, RESTORED: 8, MOVED: 16, PLACEHOLDER: 32, COPIED: 64 });
 // Entry flags.
 export const EF = Object.freeze({
-  MOVE: 1, ACCEPT: 2, GEMINI: 4, RESTORE: 8, SUGGEST: 16, STYLE: 32, TAB: 64, DRIFT: 128, OBJECT: 256, TEXT: 512, SPELL: 1024,
+  MOVE: 1, ACCEPT: 2, GEMINI: 4, RESTORE: 8, SUGGEST: 16, STYLE: 32, TAB: 64, DRIFT: 128, OBJECT: 256, TEXT: 512, SPELL: 1024, COPY: 2048,
 });
 
 const GEMINI_SPELL = new Set(['ignore_spellcheck', 'suppress_feature']);
@@ -164,7 +167,8 @@ class Model {
     if (!t) { t = new TabSeq(id, this); this.tabs.set(id, t); this.order.push(id); }
     return t;
   }
-  newChars(str, entry, srcIds, flag) {
+  // srcIds: for moved, accepted or copied text, the ids it came from. copy: the originals stay, so they get no `next`.
+  newChars(str, entry, srcIds, flag, copy = false) {
     const ids = new Array(str.length);
     for (let i = 0; i < str.length; i++) {
       const id = this.code.push(str.charCodeAt(i));
@@ -172,8 +176,8 @@ class Model {
       this.src.push(srcIds && srcIds[i] != null ? this.src.a[srcIds[i]] : entry);
       this.del.push(NONE);
       this.next.push(-1);
-      if (srcIds && srcIds[i] != null) this.next.a[srcIds[i]] = id;
-      this.flag.push((flag | (srcIds && srcIds[i] != null ? CF.MOVED | (this.flag.a[srcIds[i]] & CF.RESTORED) : 0)) & 0xff);
+      if (srcIds && srcIds[i] != null && !copy) this.next.a[srcIds[i]] = id;
+      this.flag.push((flag | (srcIds && srcIds[i] != null ? (copy ? CF.COPIED : CF.MOVED) | (this.flag.a[srcIds[i]] & CF.RESTORED) : 0)) & 0xff);
       ids[i] = id;
     }
     return ids;
@@ -315,9 +319,14 @@ export function replay(raw, settings) {
           else if (/\s$/.test(before)) E.bnd[i] = 1;
         }
 
-        // Identity transfer: the same text deleted at this place in this entry (a suggestion accept, a rewrite)…
-        let srcIds = null;
-        const same = entryDels.findIndex(d => d.tab === tab && d.pos === v && d.text === s);
+        // Identity transfer: a copy of text elsewhere in the document, as the Slides adapter marks it…
+        let srcIds = null, copy = false;
+        if (Array.isArray(op.cp) && M.tabs.has(op.cp[0])) {
+          const S = M.tabs.get(op.cp[0]), at = num(op.cp[1]) - 1;
+          if (at >= 0 && S.text(at, s.length) === s) { srcIds = S.idsRange(at, s.length); copy = true; E.flags[i] |= EF.COPY; }
+        }
+        // …the same text deleted at this place in this entry (a suggestion accept, a rewrite)…
+        const same = srcIds ? -1 : entryDels.findIndex(d => d.tab === tab && d.pos === v && d.text === s);
         if (same >= 0) { srcIds = entryDels[same].ids; entryDels.splice(same, 1); E.flags[i] |= EF.ACCEPT; transferred += s.length; }
         // …or text deleted recently in this session coming back elsewhere: an internal move.
         if (!srcIds && s.length >= moveMin) {
@@ -339,7 +348,7 @@ export function replay(raw, settings) {
             }
           }
         }
-        const ids = M.newChars(s, i, srcIds, ty === 'iss' ? CF.SUGG : 0);
+        const ids = M.newChars(s, i, srcIds, ty === 'iss' ? CF.SUGG : 0, copy);
         T.insertIds(v, ids);
         if (ty === 'iss') E.flags[i] |= EF.SUGGEST;
         E.flags[i] |= EF.TEXT;

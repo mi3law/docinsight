@@ -57,7 +57,7 @@ if (popout) {
   // The pop-out gets the history already loaded from the overlay that opened it; it fetches nothing itself.
   const opener = window.opener;
   if (!opener) {
-    root.textContent = 'Open the pop-out from the DocInsight button on a Google Doc.';
+    root.textContent = 'Open the pop-out from the DocInsight button on a Google Doc or Slides presentation.';
   } else {
     window.addEventListener('message', ev => {
       if (ev.source !== opener || ev.origin !== location.origin || !ev.data || ev.data.type !== 'docinsight:data') return;
@@ -71,7 +71,7 @@ if (popout) {
     opener.postMessage({ type: 'docinsight:popout-ready' }, location.origin);
   }
 } else if (!embedded()) {
-  root.textContent = 'Open a Google Doc and press the DocInsight button there.';
+  root.textContent = 'Open a Google Doc or Slides presentation and press the DocInsight button there.';
 } else {
   // When DocInsight's folder holds another version than the one Chrome is running (a git pull, or files copied over),
   // reload to it before reading anything: the Doc's tab reloads too and opens DocInsight again.
@@ -88,7 +88,8 @@ if (popout) {
 function start() {
   getContext().then(ctx => {
     const p = ctx.params || {};
-    const context = { title: ctx.title, href: ctx.href, docId: ctx.docId, timeZone };
+    const appId = ctx.app === 'slides' ? 'slides' : 'docs';
+    const context = { title: ctx.title, href: ctx.href, docId: ctx.docId, app: appId, timeZone };
     const actions = {
       close: closeOverlay,
       popOut,
@@ -99,8 +100,8 @@ function start() {
       context,
       store,
       load: async ({ onProgress, signal }) => {
-        if (ctx.office) throw new DocInsightError('not-a-doc', { where: 'page', info: 'Office file opened in Docs' });
-        const raw = await loadHistory({ fetchText, docId: ctx.docId, params: { token: p.token, ouid: p.ouid }, onProgress, signal });
+        if (ctx.office) throw new DocInsightError('not-a-doc', { where: 'page', info: appId === 'slides' ? 'PowerPoint file opened in Slides' : 'Office file opened in Docs' });
+        const raw = await loadHistory({ fetchText, docId: ctx.docId, app: appId, params: { token: p.token, ouid: p.ouid }, onProgress, signal });
         raw.title = ctx.title;
         return raw;
       },
@@ -115,5 +116,5 @@ function start() {
     });
     showVersion(app);
     offerUpdate(app, actions);
-  }, e => { root.textContent = 'DocInsight could not talk to the Docs page (' + (e && e.message) + '). Reload the document and try again.'; });
+  }, e => { root.textContent = 'DocInsight could not talk to the Google page (' + (e && e.message) + '). Reload the page and try again.'; });
 }

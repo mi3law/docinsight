@@ -4,7 +4,7 @@
 
 import { el, icon, fmtInt, fmtDateTime, fmtDuration, KIND_STYLE } from './dom.js';
 import { renderTimeline } from './timeline.js';
-import { renderDocument, renderMinimap, MODES, authorColor } from './docview.js';
+import { renderDocument, renderMinimap, MODES, authorColor, deckChoices, deckChoiceFor } from './docview.js';
 import { summaryPanel, bulkPanel, indicatorsPanel, authorsPanel, chartsPanel, warningsBanner, defLink } from './panels.js';
 import { analyseAsync } from './analysis.js';
 import { versionNotice } from './version.js';
@@ -78,7 +78,7 @@ export function startApp(root, opts) {
   // ---- Loading and errors ----
   async function load() {
     setHeader();
-    const msg = el('p', { class: 'load-msg', 'aria-live': 'polite' }, 'Reading the document\'s history from Google…');
+    const msg = el('p', { class: 'load-msg', 'aria-live': 'polite' }, `Reading the ${st.context.app === 'slides' ? 'presentation' : 'document'}'s history from Google…`);
     const bar = el('progress', { class: 'load-bar' });
     const ac = new AbortController();
     const cancel = button('Cancel', () => ac.abort());
@@ -162,6 +162,8 @@ export function startApp(root, opts) {
     st.rangeFrom = null;
     st.cur = barOfEntry(entry);
     if (opts2.mode) st.mode = opts2.mode;
+    // A presentation showing one slide switches to the slide the change is on.
+    if (st.A.deck) { st.tab = deckChoiceFor(st.A, st.tab, entry); if (tabSelect) tabSelect.value = String(st.tab); }
     update(true);
     if (opts2.reveal) revealDoc();
   }
@@ -227,7 +229,8 @@ export function startApp(root, opts) {
   function build() {
     const A = st.A;
     setHeader();
-    titleEl.textContent = st.context.title || A.meta.title || 'Untitled document';
+    const deck = !!A.deck, noun = A.meta.noun || 'document';
+    titleEl.textContent = st.context.title || A.meta.title || 'Untitled ' + noun;
     tlHost = el('div', { class: 'tl-host tl-full', tabindex: '-1' });
     scrub = el('input', { type: 'range', min: 0, max: Math.max(0, st.bars.length - 1), value: st.cur, class: 'scrubber tl-full', 'aria-label': 'Step', on: { pointerdown: pause, input: () => { pause(); st.cur = Number(scrub.value); st.rangeFrom = null; update(true); } } });
     stepInfo = el('p', { class: 'step-info', 'aria-live': 'polite' });
@@ -245,10 +248,13 @@ export function startApp(root, opts) {
 
     modeButtons = el('div', { class: 'seg', role: 'group', 'aria-label': 'Document view' },
       MODES.map(m => el('button', { type: 'button', class: 'seg-btn', 'data-mode': m.id, title: `${m.label} (${m.key})`, on: { click: () => { st.mode = m.id; update(false); } } }, `${m.key} ${m.label}`)));
-    tabSelect = A.tabs.length > 1 ? el('select', { 'aria-label': 'Tab', on: { change: () => { st.tab = Number(tabSelect.value); update(true); } } },
-      A.tabs.map((t, i) => el('option', { value: i }, (t.title || `Tab ${i + 1}`) + ` (${fmtInt(t.words)} words)`))) : null;
+    if (deck && st.tab > A.deck.slides.length + 1) st.tab = 0;
+    tabSelect = deck ? el('select', { 'aria-label': 'Slides', on: { change: () => { st.tab = Number(tabSelect.value); update(true); } } },
+      deckChoices(A).map(c => el('option', { value: c.value, selected: c.value === st.tab }, c.label)))
+      : A.tabs.length > 1 ? el('select', { 'aria-label': 'Tab', on: { change: () => { st.tab = Number(tabSelect.value); update(true); } } },
+        A.tabs.map((t, i) => el('option', { value: i }, (t.title || `Tab ${i + 1}`) + ` (${fmtInt(t.words)} words)`))) : null;
     rangeNote = el('p', { class: 'range-note' });
-    docHost = el('div', { class: 'doc-text', dir: 'auto', tabindex: '0', 'aria-label': 'The document at this step' });
+    docHost = el('div', { class: 'doc-text' + (deck ? ' deck' : ''), dir: 'auto', tabindex: '0', 'aria-label': `The ${noun} at this step` });
     docHost.addEventListener('wheel', wheelDoc, { passive: false });
     minimap = el('canvas', { class: 'minimap', 'aria-hidden': 'true', title: 'Origin of the text (click to scroll)' });
     minimap.addEventListener('click', ev => { const r = minimap.getBoundingClientRect(); docHost.scrollTop = ((ev.clientY - r.top) / r.height) * docHost.scrollHeight - docHost.clientHeight / 2; });
@@ -262,9 +268,9 @@ export function startApp(root, opts) {
     // The timeline stays pinned under the header while the document and the side panels scroll beneath it.
     dock = el('div', { class: 'tl-dock' }, timeline);
     docWrap = el('div', { class: 'doc-wrap' }, docHost, minimap);
-    docCollapse = iconButton('chevron', 'Collapse the document', () => setCollapsed('doc', true), 'ghost small collapse-btn doc-collapse', 'Collapse the document so the summary takes the full width');
+    docCollapse = iconButton('chevron', 'Collapse the ' + noun, () => setCollapsed('doc', true), 'ghost small collapse-btn doc-collapse', `Collapse the ${noun} so the summary takes the full width`);
     docPanel = el('section', { class: 'panel document', 'aria-labelledby': 'h-doc' },
-      el('div', { class: 'doc-controls' }, el('h2', { id: 'h-doc' }, 'Document'), modeButtons, tabSelect, originKey(), docCollapse),
+      el('div', { class: 'doc-controls' }, el('h2', { id: 'h-doc' }, deck ? 'Presentation' : 'Document'), modeButtons, tabSelect, originKey(), docCollapse),
       rangeNote, docWrap);
     // A jump from a side panel shows the document, so it opens the document if it was collapsed.
     const jump = e => { if (st.docHidden) setCollapsed('doc', false, false); goToEntry(e, { mode: 'change', reveal: true }); };
@@ -274,7 +280,7 @@ export function startApp(root, opts) {
     const side = el('aside', { class: 'side' },
       summary, bulkPanel(A, jump, openDef), indicatorsPanel(A, openDef, jump),
       authorsPanel(A, openDef, store.setMe ? { setMe } : null), chartsPanel(A, openDef));
-    docRail = rail('Document', 'Show the document', () => setCollapsed('doc', false), 'doc-rail');
+    docRail = rail(deck ? 'Presentation' : 'Document', 'Show the ' + noun, () => setCollapsed('doc', false), 'doc-rail');
     sideRail = rail('Summary', 'Show the summary panels', () => setCollapsed('side', false), 'side-rail');
     layout = el('div', { class: 'layout' }, docRail, el('div', { class: 'main-col' }, docPanel), side, sideRail);
     body.replaceChildren(...[warningsBanner(A), dock, layout].filter(Boolean));
@@ -364,7 +370,7 @@ export function startApp(root, opts) {
     for (let i = lo; i <= hi; i++) { ins += bars[i].insTotal; del += bars[i].del; }
     const b = bars[st.cur];
     const lvl = LEVEL_NAMES[st.activeLevel].toLowerCase();
-    stepInfo.textContent = `Step ${fmtInt(st.cur + 1)} of ${fmtInt(bars.length)} (${lvl}${st.level === 'auto' ? ', chosen automatically' : ''}${st.zoom ? ', zoomed in' : ''}) · ${fmtDateTime(b.t0)}${b.t1 - b.t0 >= 60000 ? ' to ' + fmtDateTime(b.t1) + ' (' + fmtDuration(b.t1 - b.t0) + ')' : ''} · ${fmtInt(b.b - b.a + 1)} entr${b.b === b.a ? 'y' : 'ies'} · +${fmtInt(b.insTotal)} / −${fmtInt(b.del)} characters${b.bulk ? ' · bulk insertion' : ''}`;
+    stepInfo.textContent = `Step ${fmtInt(st.cur + 1)} of ${fmtInt(bars.length)} (${lvl}${st.level === 'auto' ? ', chosen automatically' : ''}${st.zoom ? ', zoomed in' : ''}) · ${fmtDateTime(b.t0)}${b.t1 - b.t0 >= 60000 ? ' to ' + fmtDateTime(b.t1) + ' (' + fmtDuration(b.t1 - b.t0) + ')' : ''} · ${fmtInt(b.b - b.a + 1)} entr${b.b === b.a ? 'y' : 'ies'} · +${fmtInt(b.insTotal)} / −${fmtInt(b.del)} characters${b.copied ? ` · ${fmtInt(b.copied)} copied within the presentation` : ''}${b.bulk ? ' · bulk insertion' : ''}`;
     rangeNote.textContent = st.rangeFrom != null ? `Before and after shows the net change over steps ${lo + 1} to ${hi + 1}: +${fmtInt(ins)} / −${fmtInt(del)} characters.` : st.mode === 'change' ? 'Highlighted: what this step added. Struck through: what it removed.' : '';
 
     measure();

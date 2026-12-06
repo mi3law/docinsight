@@ -1,27 +1,30 @@
-// DocInsight content script, on Google Docs document pages only. It adds one button near Docs' toolbar; the button opens
-// DocInsight's own page as a full-size overlay in an iframe (the extension's page, with its own CSP and DOM). That page
-// asks this script, by postMessage, for two things only: the page's request parameters, and fetches of this document's
-// own history and text export, which this script makes same-origin with the teacher's own Google session. Any other
-// address is refused. Nothing is stored and nothing goes anywhere but docs.google.com.
+// DocInsight content script, on Google Docs document pages and Google Slides presentation pages only. It adds one
+// button near the editor's toolbar; the button opens DocInsight's own page as a full-size overlay in an iframe (the
+// extension's page, with its own CSP and DOM). That page asks this script, by postMessage, for two things only: the
+// page's request parameters, and fetches of this file's own history and text export, which this script makes
+// same-origin with the teacher's own Google session. Any other address is refused. Nothing is stored and nothing goes
+// anywhere but docs.google.com.
 (function () {
   'use strict';
   if (window.top !== window || window.__docinsightContent) return;
   window.__docinsightContent = true;
 
-  var m = location.pathname.match(/^\/document\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{25,100})(?:\/|$)/);
+  var m = location.pathname.match(/^\/(document|presentation)\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{25,100})(?:\/|$)/);
   if (!m) return;
-  var docId = m[1];
+  var kind = m[1], docId = m[2];
+  var app = kind === 'presentation' ? 'slides' : 'docs';
   var extOrigin = new URL(chrome.runtime.getURL('')).origin;
   var overlay = null, frame = null, button = null;
   var REOPEN = 'docinsight:reopen';
 
-  // --- Allowed requests: this document's revisions/tiles, revisions/load and plain-text export, nothing else. ---
+  // --- Allowed requests: this file's revisions/tiles, revisions/load and plain-text export, nothing else. ---
   function allowed(url) {
     var u;
     try { u = new URL(url); } catch (e) { return false; }
     if (u.origin !== 'https://docs.google.com') return false;
-    var base = '/document/d/' + docId + '/';
+    var base = '/' + kind + '/d/' + docId + '/';
     if (u.pathname === base + 'revisions/tiles' || u.pathname === base + 'revisions/load') return true;
+    if (app === 'slides') return u.pathname === base + 'export/txt';
     var txt = u.searchParams.get('format') === 'txt';
     if (txt && (u.pathname === base + 'export' || /^\/document\/u\/\d+\/d\/[A-Za-z0-9_-]+\/export$/.test(u.pathname) && u.pathname.indexOf('/d/' + docId + '/') > 0)) return true;
     if (txt && u.pathname === '/document/export' && u.searchParams.get('id') === docId) return true;
@@ -45,9 +48,10 @@
     });
   }
 
+  // The page title without the editor's name after the last dash ("Essay - Google Docs", in any language).
   function title() {
     var t = document.title || '';
-    return t.replace(/\s+-\s+Google Docs\s*$/, '').trim();
+    return t.replace(/\s+[-–—]\s+[^-–—]*Google[^-–—]*$/, '').trim();
   }
 
   function reply(msg) {
@@ -61,7 +65,7 @@
     if (msg.type === 'docinsight:hello') {
       pageParams().then(function (p) {
         reply({
-          type: 'docinsight:context', id: msg.id, docId: docId, title: title(), href: location.origin + location.pathname,
+          type: 'docinsight:context', id: msg.id, docId: docId, app: app, title: title(), href: location.origin + location.pathname,
           office: /[?&]rtpof=true/.test(location.search), params: p,
         });
       });
@@ -120,7 +124,7 @@
     var b = document.createElement('button');
     b.type = 'button';
     b.textContent = 'DocInsight';
-    b.title = 'See how this document was written (DocInsight)';
+    b.title = 'See how this ' + (app === 'slides' ? 'presentation' : 'document') + ' was written (DocInsight)';
     b.setAttribute('data-docinsight', 'button');
     b.style.cssText = 'font:500 14px/1 "Google Sans",Roboto,Arial,sans-serif;color:#fff;background:#3b4fa0;border:0;border-radius:18px;padding:10px 16px;margin:0 8px;cursor:pointer;';
     b.addEventListener('click', function () { open('overlay'); });

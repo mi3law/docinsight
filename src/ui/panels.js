@@ -80,6 +80,7 @@ export function bulkPanel(A, jump, open) {
       el('ol', { class: 'bulk-list small' }, chunks.slice(0, 200).map(b => el('li', {}, el('button', { type: 'button', class: 'bulk-item', on: { click: () => jump(b.entry) } },
         el('span', { class: 'when' }, fmtDateTime(b.t)), el('span', { class: 'size' }, `${fmtInt(b.chars)} characters`), el('span', { class: 'first-line' }, '“' + b.firstLine + '”')))))) : null,
     A.moves.length ? el('p', { class: 'muted' }, `${A.moves.length} internal move${A.moves.length === 1 ? '' : 's'} recognised and not counted `, defLink('move', open)) : null,
+    A.copies && A.copies.length ? el('p', { class: 'muted' }, `${A.copies.length} cop${A.copies.length === 1 ? 'y' : 'ies'} of text already in the presentation (a duplicated slide or text box) recognised and not counted `, defLink('copy', open)) : null,
   );
 }
 

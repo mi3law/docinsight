@@ -1,6 +1,6 @@
 # DocInsight
 
-See, in seconds, how a student's Google Doc came to be: a timeline of every revision, the document as it stood at any
+See, in seconds, how a student's Google Doc or Slides presentation came to be: a timeline of every revision, the document as it stood at any
 point, and the moments when large amounts of text arrived at once. It replaces scrolling through File > Version
 history > "Show more detailed revisions" one revision at a time.
 
@@ -8,13 +8,13 @@ DocInsight shows evidence of the writing process. It does not judge whether text
 prose is a fact you can see and discuss with the student; whether it came from a model, a friend or the student's own
 notes is for you to find out. Everything runs in your browser: no server of its own, no analytics, no copies kept.
 
-- **The extension** (the main tool): adds a DocInsight button to every Google Doc you open.
-- **The web page**, <https://mi3law.github.io/docinsight/>: opens a record a colleague exported, or checks one Doc by its
-  link after you sign in with your school Google account. Nothing to install.
+- **The extension** (the main tool): adds a DocInsight button to every Google Doc and Slides presentation you open.
+- **The web page**, <https://mi3law.github.io/docinsight/>: opens a record a colleague exported, or checks one Doc or
+  presentation by its link after you sign in with your school Google account. Nothing to install.
 - [PRD.md](PRD.md): the full specification, with every decision and threshold.
 
-You need **edit access** to a Doc to see its history: Google refuses it to viewers and commenters. Ask students to share
-their Docs with you as an editor.
+You need **edit access** to a Doc or presentation to see its history: Google refuses it to viewers and commenters. Ask
+students to share their files with you as an editor.
 
 ## Installing the extension (once, about two minutes)
 
@@ -25,7 +25,8 @@ DocInsight is not in the Chrome Web Store; you load it from a folder.
 2. In Chrome, open `chrome://extensions`.
 3. Turn on **Developer mode** (top right).
 4. Click **Load unpacked** and choose the `docinsight` folder (the one with `manifest.json` in it).
-5. Open any Google Doc, or reload one that was already open. A blue **DocInsight** button appears beside the Share button.
+5. Open any Google Doc or Slides presentation, or reload one that was already open. A blue **DocInsight** button appears
+   beside the Share button.
 
 Chrome may show a reminder that a developer-mode extension is installed; that is expected.
 
@@ -122,11 +123,32 @@ keep it is your and the school's call.
 
 Students can revoke your access or delete their Doc after grading, so the record is the durable evidence.
 
+### Google Slides
+
+DocInsight works the same way on a presentation: open it and press **DocInsight**. What differs:
+
+- **The document view** shows the presentation slide by slide, in the order the slides had at the chosen step: each
+  slide's text (the title first, then the other boxes in the slide's own order, as Google's text export lists them),
+  then its speaker notes. Slide numbers are left out. The menu above the
+  text shows all slides or one; jumping to a bulk insertion switches to its slide. Slides deleted later are listed
+  after the others.
+- **Copies within the presentation**: a duplicated slide or text box, or text copied into a new box from another one,
+  keeps the identity of the text it copies. It is not counted as new writing and never flagged as a bulk insertion. A
+  copy of part of a box counts from 20 characters. Undoing a slide deletion brings its text back as an internal move.
+- **Only text is read.** Images, shapes, charts and videos, and changes to them, are not shown. Text on the theme's
+  layouts and masters is left out. Tables are read cell by cell.
+- **Partly checked against a live presentation.** Google's Slides format is undocumented. DocInsight reads it as a 2017
+  recording showed it (the kumodocs forensics project). A current presentation (December 2026) still uses the same
+  operations, and its text rebuilt this way equals Google's own text export. A live edit history has not been read yet,
+  so how Slides records edits such as duplicating a slide is still the 2017 picture. If the rebuilt text looks wrong,
+  the **Diagnostics** page compares it with Google's export and saves a report to send. Checking a presentation by link
+  on the web page is also untested.
+
 ## The one-link web page
 
 <https://mi3law.github.io/docinsight/>
 
-- **Check a Google Doc**: paste the Doc's link and press **Check**. The first check opens Google's sign-in: use your
+- **Check a Google Doc or presentation**: paste its link and press **Check**. The first check opens Google's sign-in: use your
   school account. The page asks Google for permission to see your Drive files (read-only) and reads the same full
   history the extension reads, with your own access. The sign-in lasts about an hour and is kept only in the open tab;
   **Switch account** under the bar changes it.
@@ -167,7 +189,7 @@ No dependencies and no build step: vanilla JavaScript modules shared by the exte
 | [extension/diagnostics.html](extension/diagnostics.html) | Checks DocInsight against a Doc: rebuilt text against Google's export, how Google batched the typing. Saves reports and anonymised recordings for the tests. |
 | [extension/update.js](extension/update.js) | The update checks (the folder's version, then GitHub's) and the **Update available** dialog. |
 | [updater/](updater/) | The optional Mac update helper: `setup-mac.sh` installs `host-mac.sh` as a Chrome native messaging host. |
-| [src/engine/](src/engine/) | Fetch layer (the only code that knows Google's endpoints), parser and character-identity text model, analysis, indicators, definitions, record export, anonymisation. Pure modules, run in a Web Worker. |
+| [src/engine/](src/engine/) | Fetch layer (the only code that knows Google's endpoints), parser and character-identity text model, analysis, indicators, definitions, record export, anonymisation. `slides.js` turns a Slides history into the same shape, one text sequence per text box. Pure modules, run in a Web Worker. |
 | [src/ui/](src/ui/) | The interface: timeline, document view, panels, the app shell, and the beta notice (`version.js`). |
 | [index.html](index.html), [web/](web/) | The web page: records and the one-link mode. |
 | [test/](test/) | `node:test` suites: the fetch layer against a mocked docs.google.com, the replay against synthetic changelogs, every indicator's rule and listed false positives, the record, performance, and recordings of the teacher's own test documents. |

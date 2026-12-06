@@ -2,7 +2,7 @@
 // Google sign-in (a bearer token on the same history endpoints the extension reads; proven by the spike, 7 Nov 2026).
 import { startApp } from '../src/ui/app.js';
 import { parseRecord } from '../src/engine/record.js';
-import { loadHistory, docIdFromLink } from '../src/engine/fetch.js';
+import { loadHistory, fileFromLink, appOf } from '../src/engine/fetch.js';
 import { DocInsightError } from '../src/engine/errors.js';
 import { CONFIG } from './config.js';
 import { loadGis, createSignIn } from './signin.js';
@@ -64,18 +64,20 @@ function bearerFetch(token) {
   };
 }
 
-function checkLink(docId) {
+// file: { id, app: 'docs' | 'slides' } from fileFromLink.
+function checkLink(file) {
   const token = signIn && signIn.token();
   if (!token) { $('link-status').textContent = 'Sign in with your school Google account first.'; return; }
-  history.pushState(null, '', '?doc=' + encodeURIComponent(docId));
+  const { id: docId, app } = file;
+  history.pushState(null, '', '?doc=' + encodeURIComponent(docId) + (app === 'slides' ? '&app=slides' : ''));
   showVersion(startApp(root, {
     mode: 'web',
-    context: { title: '', href: `https://docs.google.com/document/d/${docId}/edit`, docId, timeZone },
+    context: { title: '', href: `https://docs.google.com/${appOf(app).path}/d/${docId}/edit`, docId, app, timeZone },
     store: browserStore,
     load: async ({ onProgress, signal }) => {
       const t = signIn.token();
       if (!t) throw new DocInsightError('signed-out', { where: 'sign-in' });
-      return loadHistory({ fetchText: bearerFetch(t), docId, onProgress, signal });
+      return loadHistory({ fetchText: bearerFetch(t), docId, app, onProgress, signal });
     },
     actions: { back },
   }));
@@ -129,8 +131,8 @@ function wire() {
   $('link-form').addEventListener('submit', e => {
     e.preventDefault();
     linkStatus.textContent = '';
-    const id = docIdFromLink($('link').value);
-    if (!id) { linkStatus.textContent = 'That is not a Google Docs link. It should look like https://docs.google.com/document/d/…/edit'; $('link').focus(); return; }
+    const id = fileFromLink($('link').value);
+    if (!id) { linkStatus.textContent = 'That is not a Google Docs or Slides link. It should look like https://docs.google.com/document/d/…/edit or https://docs.google.com/presentation/d/…/edit'; $('link').focus(); return; }
     if (signIn && signIn.token()) { checkLink(id); return; }
     if (!signIn) { linkStatus.textContent = gisError || 'Google sign-in is still loading. Try again in a moment.'; return; }
     go.disabled = true;
@@ -141,8 +143,8 @@ function wire() {
       linkStatus.textContent = err.message;
     });
   });
-  const q = new URLSearchParams(location.search).get('doc');
-  if (q && docIdFromLink(q)) $('link').value = `https://docs.google.com/document/d/${q}/edit`;
+  const sp = new URLSearchParams(location.search), q = sp.get('doc');
+  if (q && fileFromLink(q)) $('link').value = `https://docs.google.com/${appOf(sp.get('app') === 'slides' ? 'slides' : 'docs').path}/d/${q}/edit`;
 }
 
 window.addEventListener('popstate', () => { if (!location.search) { root.innerHTML = landing; wire(); } });

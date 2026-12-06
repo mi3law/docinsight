@@ -257,14 +257,14 @@ Nobody offers: a scrubbable timeline sized by change, before-and-after highlight
 - Not an AI-text detector, and no external checks of any kind.
 - Not a prospective tracker: nothing to install on the student's side, nothing to enable before the student starts writing.
 - No verdicts: no single score; every indicator shown with its evidence.
-- Google Docs only for now. Sheets is a later phase, Slides has a replayable changelog of its own (see Later), and Word Online is out.
+- Google Docs and, from 0.14.0, Google Slides (text only; see the build notes of 6 December 2026). Sheets is a later phase, and Word Online is out.
 - Chrome first for the extension; the web app works in any current browser.
 - Depends on undocumented Google endpoints and Classroom-granted edit rights, like every tool in the landscape. The fetch layer is a thin adapter so a change by Google is a small fix.
 
 ## Later
 
 - **Google Sheets.** No keystroke-level changelog was found and no tool replays Sheets. What exists: the grouped `revisions/tiles`, a `revisions/show?rev=&fromRev=` diff endpoint, the Drive API's per-revision export (xlsx, or csv for the first sheet), and the native per-cell "Show edit history". Feasible design: export each revision, diff cells, and show which cells changed when, bulk range pastes, and formulas versus pasted values. What Sheets misuse looks like in practice, and whether that view is enough, is to be settled when the phase starts.
-- **Google Slides.** An internal changelog exists (`presentation/d/{id}/revisions/load`) and Revision History replays it; different mutation vocabulary; scope separately.
+- **Google Slides, beyond text.** Images, shapes and charts appearing (an image of typed text pasted onto a slide is a known shortcut), and checking a presentation against its own export slide by slide.
 - Matching a pasted passage against another Doc the teacher can open (the student's draft document), to confirm or refute "I drafted it elsewhere".
 - Cohort context (class median active minutes, pastes, revisions per 100 words), once the baseline sheet has enough rows.
 - Accommodation settings per student (dictation, input method editor, paper drafting) that downgrade paste and rhythm flags and annotate the record.
@@ -283,7 +283,7 @@ Nobody offers: a scrubbable timeline sized by change, before-and-after highlight
    Fixtures: documents of different lengths and shapes, since assignments vary; at least one short, one long, one with a table and an image, one with tabs. Exit criteria: the rebuilt final text equals the Doc's exported plain text for all of them; a document with a table and an image rebuilds without index drift; a known paste of a paragraph shows as one entry; a multi-tab document rebuilds every tab; the characters-per-entry distribution of ordinary typing is recorded; the bearer route is answered yes or no with the scope that worked.
 1. **v1.** The extension, on one Doc: timeline, scrubber, before-and-after, age and origin views, facts, the granularity-independent indicators, the experimental rhythm indicators behind their caveat, the summary panel, the exported record. The web app opens exported records and offers the one-link mode at the fidelity the spike allows.
 2. **v1.1.** Batch triage from a list of links or a shared folder; per-student baselines in a teacher-owned Google Sheet; accommodation settings.
-3. **Later.** Sheets, Slides, the Drive cross-check, cohort context, the policy text.
+3. **Later.** Sheets, Slides beyond text, the Drive cross-check, cohort context, the policy text.
 
 ## Build notes, 7 November 2026
 
@@ -315,6 +315,38 @@ Recorded here so they can be revisited; each is a setting or a single rule in th
 - **The record** embeds the history (style values stripped, which is most of its size) as JSON in a non-executing script element, so the web page can reopen it; a checkbox leaves it out. It has a strict CSP of its own and no scripts.
 - **The web page** reuses the CensorSearch Internal client (its consent screen says "CensorSearch") and asks for `drive.readonly`; `web/config.js` takes a DocInsight client when the school makes one. Tried 8 November 2026: the Cloud console blocks the teacher's account because Google Cloud enforces two-step verification from 20 October 2026 and the school has not enabled it for the organisation. A DocInsight client (own project, Internal, origin `https://mi3law.github.io`, no APIs) waits on the school's admin. Thresholds and "this is my account" are kept in the browser's local storage on the web page, in `chrome.storage.local` in the extension.
 - **Not built in v1:** marking known-human documents as references for the rhythm indicators (the engine compares against a reference sample when given one; the interface to keep one is left for v1.1, with the baselines); the compact side-panel summary (a v1 should); surviving spelling errors for typo realism (no dictionary in the browser).
+
+## Build notes, 6 December 2026: Google Slides
+
+A presentation has the same endpoints under `/presentation/d/{id}/` (`revisions/tiles`, `revisions/load`) and the same changelog entries, but its mutations are arrays led by a numeric code, and each text box, table cell and speaker-notes box keeps its own text. The vocabulary below comes from a 2017 recording in the kumodocs forensics project (Apache 2.0). A live check on 6 December 2026 (below) found the same codes in use today.
+
+| Code | Shape | Meaning |
+| --- | --- | --- |
+| 4 | `[4, [op, …]]` | Several operations in one save |
+| 15 | `[15, object, cell, index, text]` | Insert text at a 0-based index of the box |
+| 16 | `[16, object, cell, start, end]` | Delete text from start to end − 1 |
+| 17 | `[17, object, cell, start, end, …]` | Style text |
+| 3 | `[3, object, type, transform, props, page]` | Create an object; props key 54 is the placeholder type (15 title, 4 centred title, 13 subtitle, 1 body) |
+| 0 | `[0, [object, …]]` | Delete objects |
+| 12 | `[12, page, index, pageType, props]` | Create a page (0 slide, 1 layout, 2 master) |
+| 13 | `[13, index, pageType, parent, page]` | Delete a page |
+| 14 | `[14, from, to, pageType]` | Move a page |
+
+Speaker notes are on the page `<slideId>:notes`; the notes master is `n`. Placeholder type 12 is the slide number, whose text is the single character U+E904 standing for the automatic number. Codes 1, 9, 18, 20, 41, 44 and 45 (page size, theme, a slide's layout, a marker, list styles, an image's file name, language) are not about text. Any other code is counted and named in a data warning, so a change by Google shows instead of silently dropping text.
+
+What the build decided:
+
+- **One engine.** `src/engine/slides.js` turns a Slides history into the Docs shape, entry for entry, with each box as a tab of the replay. Everything downstream (kinds, bulk insertions, indicators, the record) is unchanged. The deck keeps each box's slide, placeholder type and position, and the slide order after every entry.
+- **Copies.** A new box whose first text is the whole text of an existing box (a duplicated slide or box), or at least 20 characters of one, keeps the copied characters' identity: it is not new writing and not a bulk insertion. A paste from outside the presentation is unaffected.
+- **Deleted boxes and slides** become deletions of their text, so the views show the text go and the final text excludes it.
+- **Layouts, masters and slide numbers** are left out: their text is the theme's or automatic. A page that nothing in the history created is taken for a slide.
+- **The snapshot** at revision 1 holds the theme's pages and is read for structure only; after consolidation its text is baseline text, as for a Doc.
+- **The view** lays the presentation out slide by slide: titles first, then the other boxes in the order the slide made them (the order Google's text export uses, so a slide built in columns reads column by column), then speaker notes. A slide menu takes the place of a Doc's tabs.
+- **Diagnostics** compares the rebuilt text of all slides with `/presentation/d/{id}/export/txt`, setting aside lines that hold only a number (the export prints each slide's number, and its notes page's), and also as the same words in any order, with and without speaker notes.
+
+Live check, 6 December 2026, on the teacher's test deck (5 slides, 3 layouts, a master; read without signing in, so from the editor page, not the history). The editor ships the presentation as `modelChunk` objects whose `commands` are the same operations as the history's (codes 1, 3, 9, 12, 13, 15, 17, 18, 41, 44, 45; no unknown code). Run through the adapter as one entry, every slide rebuilt with no index drift, and the text equals Google's text export exactly once the slide-number lines are set aside. Two changes came from it: slide numbers are left out, and boxes read in the slide's object order instead of top to bottom.
+
+Open: the history itself (`revisions/tiles` and `load` with a signed-in editor's session), how edits such as duplicating a slide, undo and table cells are encoded there, whether the text export carries speaker notes, and whether the web page's bearer token reads presentation histories.
 
 ## Decisions and open items
 
