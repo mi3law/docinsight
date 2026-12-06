@@ -5,6 +5,7 @@
 import { textAt } from './replay.js';
 import { KIND, ORIGIN_NAMES, groupSteps, stepBars, pickLevel, LEVELS, MAX_BARS } from './analyse.js';
 import { definitions, CAUSES } from './definitions.js';
+import { slimSlidesRaw } from './slides.js';
 
 export const RECORD_FORMAT = 'docinsight-record';
 export const RECORD_VERSION = 1;
@@ -25,6 +26,7 @@ export function readable(s) {
 
 // Drops what the engine never reads (style values, entity properties), which is most of a changelog's size.
 export function slimRaw(raw) {
+  if (raw.kind === 'slides-changelog') return slimSlidesRaw(raw);
   const slim = m => {
     if (Array.isArray(m)) return m.map(slim);
     if (!m || typeof m !== 'object') return m;
@@ -42,7 +44,7 @@ export function slimRaw(raw) {
 export function recordJson(raw, context, settings, notes) {
   return {
     format: RECORD_FORMAT, version: RECORD_VERSION, savedAt: new Date().toISOString(),
-    context: { title: context.title || '', href: context.href || '', docId: raw.docId, teacherUid: context.teacherUid || null, timeZone: context.timeZone || '' },
+    context: { title: context.title || '', href: context.href || '', docId: raw.docId, app: raw.kind === 'slides-changelog' ? 'slides' : 'docs', teacherUid: context.teacherUid || null, timeZone: context.timeZone || '' },
     settings, notes: notes || '', raw: slimRaw(raw),
   };
 }
@@ -69,7 +71,7 @@ function timelineSvg(A) {
   const bw = Math.max(2, Math.floor((W - 8) / Math.max(1, bars.length)));
   const maxI = Math.max(1, ...bars.map(b => b.insTotal)), maxD = Math.max(1, ...bars.map(b => b.del));
   const order = [3, 0, 1, 6, 5, 4, 2];
-  let out = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.max(W, bars.length * bw + 8)} ${H}" role="img" aria-label="Timeline of the document's history"><defs><pattern id="h" width="6" height="6" patternUnits="userSpaceOnUse"><line x1="0" y1="6" x2="6" y2="0" stroke="#fff" stroke-width="1.3" stroke-opacity=".75"/></pattern></defs>`;
+  let out = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.max(W, bars.length * bw + 8)} ${H}" role="img" aria-label="Timeline of the ${esc(A.meta.noun || 'document')}'s history"><defs><pattern id="h" width="6" height="6" patternUnits="userSpaceOnUse"><line x1="0" y1="6" x2="6" y2="0" stroke="#fff" stroke-width="1.3" stroke-opacity=".75"/></pattern></defs>`;
   out += `<line x1="0" x2="${W}" y1="${AX}" y2="${AX}" stroke="#8a93a6" stroke-width="1"/>`;
   bars.forEach((b, i) => {
     const x = 4 + i * bw, w = Math.max(1, bw - (bw >= 6 ? 1 : 0));
@@ -103,6 +105,7 @@ function passage(A, entry, chars = 220) {
 
 function finalTextHtml(A) {
   const C = A.chars, last = A.entries.n - 1;
+  if (A.deck) return deckTextHtml(A);
   return A.tabs.map((tab, ti) => {
     let html = '', run = '', key = -1;
     const flush = () => { if (!run) return; const t = esc(readable(run)); html += key > 0 ? `<mark class="o${key}" title="${esc(ORIGIN_NAMES[key])}">${t}</mark>` : t; run = ''; };
@@ -117,12 +120,45 @@ function finalTextHtml(A) {
   }).join('');
 }
 
+// The text of one tab at the end, coloured by origin, without trailing line breaks.
+function originHtml(A, tab) {
+  const C = A.chars, last = A.entries.n - 1;
+  const runs = [];
+  for (const id of tab.seq) {
+    if (!(C.ins[id] <= last && C.del[id] > last)) continue;
+    const o = A.origin[id], c = String.fromCharCode(C.code[id]);
+    if (runs.length && runs[runs.length - 1].o === o) runs[runs.length - 1].text += c;
+    else runs.push({ o, text: c });
+  }
+  while (runs.length) {
+    const r = runs[runs.length - 1];
+    r.text = r.text.replace(/\n+$/, '');
+    if (r.text) break;
+    runs.pop();
+  }
+  return runs.map(r => { const t = esc(readable(r.text)); return r.o > 0 ? `<mark class="o${r.o}" title="${esc(ORIGIN_NAMES[r.o])}">${t}</mark>` : t; }).join('');
+}
+
+// A presentation's final text: each slide still in it, its text boxes in reading order and its speaker notes.
+function deckTextHtml(A) {
+  const box = t => originHtml(A, A.tabs[t]);
+  const parts = A.deck.slides.filter(S => !S.deleted).map(S => {
+    const boxes = S.boxes.map(box).filter(Boolean), notes = S.notes.map(box).filter(Boolean);
+    return `<h3>Slide ${S.number}</h3><div class="final">${boxes.join('\n\n') || '<em>(no text)</em>'}</div>` +
+      (notes.length ? `<p class="meta">Speaker notes</p><div class="final">${notes.join('\n\n')}</div>` : '');
+  });
+  const other = A.deck.other.map(box).filter(Boolean);
+  if (other.length) parts.push(`<h3>Text not placed on a slide</h3><div class="final">${other.join('\n\n')}</div>`);
+  return parts.join('') || '<div class="final"><em>(empty)</em></div>';
+}
+
 // opts: { raw, context { title, href, teacherUid }, notes, includeData (default true) }
 export function buildRecordHtml(A, opts) {
   const { raw, context = {}, notes = '', includeData = true } = opts;
   const s = A.stats, writer = A.users[A.writer];
   const D = definitions(A.settings);
-  const title = context.title || A.meta.title || 'Untitled document';
+  const noun = A.meta.noun || 'document', appName = A.meta.appName || 'Google Docs';
+  const title = context.title || A.meta.title || 'Untitled ' + noun;
   const tz = A.meta.timeZone || '';
   const flagged = A.bulk;
   const usedDefs = ['bulk', 'pasteShare', 'baseline', 'session', 'active', 'word', 'move', 'granularity', ...A.indicators.map(x => x.def)];
@@ -144,7 +180,7 @@ figure{margin:8px 0}figure svg{width:100%;height:auto;border:1px solid #e3e6ee}f
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
 <title>DocInsight record: ${esc(title)}</title><style>${css}</style></head><body>`;
   h += `<h1>${esc(title)}</h1>`;
-  h += `<p class="meta">${context.href ? `<a href="${esc(context.href)}">${esc(context.href)}</a><br>` : ''}Writer: <strong>${esc(writer ? writer.name : '—')}</strong> · first edit ${esc(when(s.firstEdit))} · last edit ${esc(when(s.lastEdit))}<br>Record made ${esc(when(Date.now()))} with DocInsight from Google Docs' revision history. Times are in ${esc(tz || 'the local time zone')}.</p>`;
+  h += `<p class="meta">${context.href ? `<a href="${esc(context.href)}">${esc(context.href)}</a><br>` : ''}Writer: <strong>${esc(writer ? writer.name : '—')}</strong> · first edit ${esc(when(s.firstEdit))} · last edit ${esc(when(s.lastEdit))}<br>Record made ${esc(when(Date.now()))} with DocInsight from ${esc(appName)}' revision history. Times are in ${esc(tz || 'the local time zone')}.</p>`;
   h += `<h2>Summary</h2><ul>${(A.summaryPoints || [A.summary]).map(p => `<li>${esc(p)}</li>`).join('')}</ul>`;
   if (A.warnings.length) h += `<h2>About the data</h2>` + A.warnings.map(w => `<p class="warn${w.level === 'strong' ? ' strong' : ''}">${esc(w.text)}</p>`).join('');
   h += `<h2>Timeline</h2>${timelineSvg(A)}`;
@@ -156,7 +192,7 @@ figure{margin:8px 0}figure svg{width:100%;height:auto;border:1px solid #e3e6ee}f
       `<tr><td>${i + 1}</td><td>${esc(when(b.t))}</td><td>${int(b.words)}</td><td>${int(b.chars)}</td><td>${pct(b.shareOfFinal)} of the final text</td><td>${b.kind === KIND.GEMINI ? 'Gemini-like insertion' : 'bulk insertion'}</td></tr>`).join('') + '</table>';
     flagged.forEach((b, i) => {
       const p = passage(A, b.entry);
-      h += `<h3>${i + 1}. ${esc(when(b.t))}, ${int(b.words)} words${p.tab ? ' (tab: ' + esc(p.tab) + ')' : ''}</h3>`;
+      h += `<h3>${i + 1}. ${esc(when(b.t))}, ${int(b.words)} words${p.tab ? (A.deck ? ' (' + esc(p.tab) + ')' : ' (tab: ' + esc(p.tab) + ')') : ''}</h3>`;
       h += `<p class="meta">The passage as inserted, with the text around it right after the insertion (highlighted: what this edit added).</p>`;
       h += `<blockquote><span class="ctx">${p.before ? '…' + esc(readable(p.before)) : ''}</span><span class="ins">${esc(readable(p.inserted))}</span><span class="ctx">${p.after ? esc(readable(p.after)) + '…' : ''}</span></blockquote>`;
     });
@@ -194,7 +230,7 @@ figure{margin:8px 0}figure svg{width:100%;height:auto;border:1px solid #e3e6ee}f
 
   h += `<h2>Teacher's notes</h2><div class="notes">${notes ? esc(notes) : '<em>None.</em>'}</div>`;
   h += `<h2>Definitions</h2>` + uniqDefs.map(k => `<h3>${esc(D[k].title)}</h3>` + D[k].body.map(p => `<p>${esc(p)}</p>`).join('')).join('');
-  h += `<h2>What this record is</h2><div class="closing"><p>This record describes the writing process as recorded by Google Docs' revision history, read with the teacher's own access. It shows when text arrived and in what amounts; it does not show who typed it, what was on the student's screen, or where text inserted in bulk came from, and it makes no judgement about whether any text was written with artificial intelligence. It is a starting point for a conversation with the student, not a finding.</p><p>Legitimate causes of a large single insertion:</p><ul>${CAUSES.map(([c, how]) => `<li><strong>${esc(c)}</strong>: ${esc(how)}</li>`).join('')}</ul><p>DocInsight runs entirely in the teacher's browser; it kept no copy of this document.</p></div>`;
+  h += `<h2>What this record is</h2><div class="closing"><p>This record describes the writing process as recorded by ${esc(appName)}' revision history, read with the teacher's own access. It shows when text arrived and in what amounts; it does not show who typed it, what was on the student's screen, or where text inserted in bulk came from, and it makes no judgement about whether any text was written with artificial intelligence. It is a starting point for a conversation with the student, not a finding.</p><p>Legitimate causes of a large single insertion:</p><ul>${CAUSES.map(([c, how]) => `<li><strong>${esc(c)}</strong>: ${esc(how)}</li>`).join('')}</ul><p>DocInsight runs entirely in the teacher's browser; it kept no copy of this ${noun}.</p></div>`;
   if (includeData && raw) {
     const json = JSON.stringify(recordJson(raw, context, A.settings, notes)).replace(/</g, '\\u003c');
     h += `\n<script type="application/json" id="docinsight-record">${json}</script>`;

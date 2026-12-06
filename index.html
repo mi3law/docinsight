@@ -6,7 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; img-src 'self' data:; connect-src 'self' https://docs.google.com https://accounts.google.com/gsi/ https://api.github.com; frame-src https://accounts.google.com/gsi/; worker-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="strict-origin">
   <title>DocInsight</title>
-  <meta name="description" content="See how a Google Doc was written: paste its link, or get the DocInsight extension for Chrome. Everything stays in your browser.">
+  <meta name="description" content="See how a Google Doc or Slides presentation was written: paste its link, or get the DocInsight extension for Chrome. Everything stays in your browser.">
   <link rel="icon" type="image/png" sizes="32x32" href="assets/icon-32.png">
   <link rel="apple-touch-icon" href="assets/icon-180.png">
   <link rel="stylesheet" href="src/ui/ui.css">
@@ -22,7 +22,7 @@
         <details class="help">
           <summary>Help</summary>
           <ul class="help-panel">
-            <li>You need <strong>edit</strong> access to see a Doc's history. Ask students to share their Docs with you as an editor.</li>
+            <li>You need <strong>edit</strong> access to see a Doc's or presentation's history. Ask students to share their files with you as an editor.</li>
             <li>The first check asks you to sign in with your school Google account. Google's window may say "CensorSearch": DocInsight shares the school's sign-in with it.</li>
             <li>The sign-in lasts about an hour and is kept only in this tab.</li>
             <li>DocInsight shows how a Doc was written. It does not judge whether text "is AI".</li>
@@ -34,8 +34,8 @@
         <noscript><p class="noscript">DocInsight needs JavaScript. Turn JavaScript on for this page.</p></noscript>
 
         <form id="link-form" class="search" novalidate>
-          <label for="link" class="question">Check a Google Doc</label>
-          <p id="link-hint" class="search-hint">Paste the link of a Doc you can edit to see how it was written-- what was typed, when, and whether large amounts of text arrived at once.</p>
+          <label for="link" class="question">Check a Google Doc or presentation</label>
+          <p id="link-hint" class="search-hint">Paste the link of a Doc or Slides presentation you can edit to see how it was written-- what was typed, when, and whether large amounts of text arrived at once.</p>
           <div class="link-bar">
             <input id="link" class="search-box" type="text" inputmode="url" placeholder="https://docs.google.com/document/d/…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-describedby="link-hint">
             <button type="submit" class="go">Check</button>
@@ -46,15 +46,15 @@
 
         <section class="get-ext" aria-labelledby="h-ext">
           <h2 id="h-ext">Use it on every Doc</h2>
-          <p class="get-ext-lede">Get the Chrome extension: it adds a DocInsight button to every Google Doc you open. No sign-in, no links to paste.</p>
+          <p class="get-ext-lede">Get the Chrome extension: it adds a DocInsight button to every Google Doc and Slides presentation you open. No sign-in, no links to paste.</p>
           <p><a id="download" class="download" href="https://github.com/mi3law/docinsight/archive/refs/heads/main.zip"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v10M4.5 7.5 9 12l4.5-4.5M3 16h12"/></svg>Download the extension</a></p>
           <ol class="steps">
             <li>Unzip the download and keep the folder somewhere it will stay, such as Documents.</li>
             <li>In Chrome, open <code class="addr">chrome://extensions</code> <button type="button" id="copy-addr" class="copy">Copy</button> and turn on <strong>Developer mode</strong>, top right.</li>
             <li>Click <strong>Load unpacked</strong> and choose the unzipped folder.</li>
-            <li>Open any Google Doc. A blue <strong>DocInsight</strong> button appears beside Share.</li>
+            <li>Open any Google Doc or Slides presentation. A blue <strong>DocInsight</strong> button appears beside Share.</li>
           </ol>
-          <p class="get-ext-note">DocInsight isn't in the Chrome Web Store, which is why Chrome loads it this way. It only runs on Google Docs, and tells you when a newer version is out.</p>
+          <p class="get-ext-note">DocInsight isn't in the Chrome Web Store, which is why Chrome loads it this way. It only runs on Google Docs and Slides, and tells you when a newer version is out.</p>
         </section>
 
         <details id="record" class="record">

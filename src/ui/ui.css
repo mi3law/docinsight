@@ -186,6 +186,14 @@ html { scroll-padding-top: calc(var(--head-h, 0px) + var(--dock-h, 0px)); }
 .doc-text .obj { border: 1px dashed var(--line-2); border-radius: 3px; padding: 0 4px; }
 .minimap { width: 16px; height: 100%; border-radius: 4px; cursor: pointer; }
 .empty-doc { color: var(--muted); font-style: italic; }
+/* A presentation: a heading per slide, titles in bold, speaker notes set off below the slide's text. */
+.doc-text .p.slide-head { font: 600 12px/1.6 system-ui, sans-serif; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-top: 22px; padding-top: 10px; border-top: 1px solid var(--line); }
+.doc-text .p.slide-head:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.doc-text .p.slide-head.gone { color: var(--del-ink); }
+.doc-text .p.slide-title { font-weight: 700; }
+.doc-text .p.slide-empty { font: italic 13px/1.6 system-ui, sans-serif; color: var(--muted); }
+.doc-text .p.notes-head { font: 600 11px/1.6 system-ui, sans-serif; color: var(--muted); margin-top: 8px; }
+.doc-text .p.notes { font-size: 14px; color: var(--muted); padding-left: 12px; border-left: 2px solid var(--line-2); }
 .add { background: var(--add-bg); color: var(--add-ink); border-radius: 2px; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--add-ink) 40%, transparent); }
 .del { background: var(--del-bg); color: var(--del-ink); text-decoration: line-through; border-radius: 2px; }
 .teacher { opacity: .45; }

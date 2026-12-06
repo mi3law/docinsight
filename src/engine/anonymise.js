@@ -2,8 +2,10 @@
 // names, session ids and the document id are replaced; timestamps move by whole days so gaps and times of day stay;
 // every string in the changelog is passed through a letter substitution that keeps case, length (in UTF-16 units),
 // spaces, punctuation and which hand types each letter, so word counts, indices and letter-pair timing still work.
+// A Slides history keeps its object and page ids; only the inserted text is substituted.
 
 import { mulberry32 } from './random.js';
+import { slimSlidesRaw } from './slides.js';
 
 const LEFT = 'qwertasdfgzxcvb', RIGHT = 'yuiophjklnm';
 const KEEP_KEYS = new Set(['ty', 'st', 'et']);
@@ -52,6 +54,11 @@ function walk(x, cipher, key) {
 // teacher's own test document, by their choice). Returns { raw, exports } safe to keep as a fixture.
 export function anonymiseHistory(raw, exports = {}, opts = {}) {
   const cipher = opts.keepText ? s => s : makeCipher(opts.seed || 20261107);
+  // Slides: object and page ids stay as they are (speaker notes are found by '<slideId>:notes'), style values and image
+  // file names are dropped, and only the inserted text goes through the cipher.
+  const slides = raw.kind === 'slides-changelog';
+  if (slides) raw = slimSlidesRaw(raw, cipher);
+  const body = m => (slides ? m : walk(m, cipher, ''));
   const uids = new Map(), sids = new Map();
   const uid = v => { const k = String(v); if (!uids.has(k)) uids.set(k, String(1000 + uids.size)); return uids.get(k); };
   const sid = v => { const k = String(v); if (!sids.has(k)) sids.set(k, 's' + (sids.size + 1)); return sids.get(k); };
@@ -60,17 +67,17 @@ export function anonymiseHistory(raw, exports = {}, opts = {}) {
   const shift = shiftDays * 86400000;
   const changelog = raw.changelog.map(e => {
     const [m, ts, u, rev, s, seq] = e;
-    return [walk(m, cipher, ''), Number(ts) + shift, uid(u), rev, sid(s), seq];
+    return [body(m), Number(ts) + shift, uid(u), rev, sid(s), seq];
   });
   const userMap = {};
   let a = 0;
   for (const [k, v] of Object.entries(raw.userMap || {})) userMap[uid(k)] = { name: 'Author ' + (++a), color: (v && v.color) || '' };
   const out = {
-    kind: raw.kind, docId: 'FIXTURE' + String(raw.changelog.length).padStart(4, '0') + 'x'.repeat(22),
+    kind: raw.kind, app: slides ? 'slides' : 'docs', docId: 'FIXTURE' + String(raw.changelog.length).padStart(4, '0') + 'x'.repeat(22),
     revCount: raw.revCount, startRev: raw.startRev, consolidated: raw.consolidated,
-    snapshot: raw.snapshot ? walk(raw.snapshot, cipher, '') : null,
+    snapshot: raw.snapshot ? body(raw.snapshot) : null,
     changelog, tiles: (raw.tiles || []).map(t => ({ start: t.start, end: t.end, endMillis: t.endMillis ? t.endMillis + shift : null, users: t.users.map(uid) })),
-    userMap, fetchedAt: raw.fetchedAt ? raw.fetchedAt + shift : null, title: 'Recorded test document',
+    userMap, fetchedAt: raw.fetchedAt ? raw.fetchedAt + shift : null, title: slides ? 'Recorded test presentation' : 'Recorded test document',
   };
   const ex = {};
   for (const [tab, text] of Object.entries(exports)) ex[tab] = text == null ? null : cipher(text);

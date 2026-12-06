@@ -7,6 +7,7 @@ import { normalizeSettings, changedSettings } from './settings.js';
 import { countWords, median, sum } from './stats.js';
 import { runIndicators } from './indicators.js';
 import { findPlaceholders } from './placeholders.js';
+import { slidesToDocs, readingOrder, isTitleBox } from './slides.js';
 
 export const ENGINE_VERSION = 1;
 
@@ -23,11 +24,14 @@ export const BIG_HISTORY = 100000;
 
 const firstLine = s => { const l = String(s).replace(/[\u0003\u0010-\u001c]/g, ' ').trim().split(/\n/)[0].trim(); return l.length > 140 ? l.slice(0, 137) + '…' : l; };
 
-// raw: from loadHistory (kind 'docs-changelog') or a coarse Drive-revisions history (kind 'coarse').
+// raw: from loadHistory (kind 'docs-changelog' or 'slides-changelog') or a coarse Drive-revisions history (kind 'coarse').
 // context: { teacherUid, title, timeZone, references }
 export function analyse(raw, settingsIn = {}, context = {}) {
   const settings = normalizeSettings(settingsIn);
-  const r = replay(raw, settings);
+  // A presentation: each text box becomes a tab of a Docs-shaped history, and the deck keeps which slide it is on.
+  const conv = raw.kind === 'slides-changelog' ? slidesToDocs(raw) : null;
+  const app = conv ? 'slides' : 'docs';
+  const r = replay(conv ? conv.docs : raw, settings);
   const E = r.entries;
   const n = E.n;
   const coarse = raw.kind === 'coarse';
@@ -87,6 +91,7 @@ export function analyse(raw, settingsIn = {}, context = {}) {
     const text = textAt(C, t.seq, last);
     return { id: t.id, title: t.title, deleted: t.deleted, seq: t.seq, length: t.length, words: countWords(text), text };
   }).filter((t, i) => i === 0 || t.length > 0 || t.seq.length > 0);
+  const deck = conv ? buildDeck(conv.deck, tabs, C) : null;
   const finalLen = sum(tabs.map(t => t.length));
   const finalWords = sum(tabs.map(t => t.words));
   const aliveAtEnd = id => C.del[id] > last;
@@ -145,7 +150,7 @@ export function analyse(raw, settingsIn = {}, context = {}) {
       remaining, shareOfFinal: finalLen ? remaining / finalLen : 0, author: E.uid[i], tab: E.tab[i], session: sessionOf[i],
     };
   };
-  const bulk = [], chunks = [], moves = [], accepts = [], restores = [], suggestions = [];
+  const bulk = [], chunks = [], moves = [], copies = [], accepts = [], restores = [], suggestions = [];
   for (let i = 0; i < n; i++) {
     const k = kind[i];
     if (k === KIND.BULK || k === KIND.GEMINI) bulk.push(listEntry(i));
@@ -153,6 +158,7 @@ export function analyse(raw, settingsIn = {}, context = {}) {
     else if (k === KIND.RESTORED) restores.push({ entry: i, t: E.t[i] });
     else if (k === KIND.SUGGESTION) suggestions.push({ entry: i, t: E.t[i], author: E.uid[i] });
     if (E.flags[i] & EF.MOVE) moves.push({ entry: i, t: E.t[i], chars: E.insAll[i] - E.insNew[i] });
+    if (E.flags[i] & EF.COPY) copies.push({ entry: i, t: E.t[i], chars: E.insAll[i] - E.insNew[i] });
     if (E.flags[i] & EF.ACCEPT) accepts.push({ entry: i, t: E.t[i] });
   }
   const baselineChars = finalByOrigin[ORIGIN.BASELINE];
@@ -194,18 +200,20 @@ export function analyse(raw, settingsIn = {}, context = {}) {
   };
   for (let i = 0; i < n; i++) if (E.uid[i] === writer) { if (stats.writerFirstEdit == null) stats.writerFirstEdit = E.t[i]; stats.writerLastEdit = E.t[i]; }
 
-  const warnings = dataWarnings({ raw, r, users, writer, teacher, tabs, stats, coarse, n, restores, granularity });
+  const warnings = dataWarnings({ raw, r, users, writer, teacher, tabs, stats, coarse, n, restores, granularity, deck });
   const A = {
     version: ENGINE_VERSION,
     meta: {
+      app, noun: app === 'slides' ? 'presentation' : 'document', appName: app === 'slides' ? 'Google Slides' : 'Google Docs',
       docId: raw.docId, title: context.title || raw.title || '', revCount: raw.revCount || n, startRev: raw.startRev || 1,
       consolidated: !!raw.consolidated, fetchedAt: raw.fetchedAt || null, coarse, entryCount: n,
       timeZone: context.timeZone || safeTimeZone(), big: n > BIG_HISTORY,
     },
     settings, changedSettings: changedSettings(settings),
-    users, writer, teacher, tabs, chars: C, origin, entries: E, kind, sessionOf, sessions,
-    newText: r.newText, bulk, chunks, moves, accepts, restores, suggestions,
-    stats, granularity, levels, defaultLevel, warnings, anomalies: r.anomalies, opTypes: r.opTypes, styleTypes: r.styleTypes,
+    users, writer, teacher, tabs, deck, chars: C, origin, entries: E, kind, sessionOf, sessions,
+    newText: r.newText, bulk, chunks, moves, copies, accepts, restores, suggestions,
+    stats, granularity, levels, defaultLevel, warnings, anomalies: r.anomalies,
+    opTypes: deck ? deck.ops : r.opTypes, styleTypes: r.styleTypes,
   };
   A.placeholders = findPlaceholders(A, CF.PLACEHOLDER);
   for (const b of bulk.concat(chunks)) b.placeholders = A.placeholders.filter(f => f.entry === b.entry);
@@ -213,6 +221,51 @@ export function analyse(raw, settingsIn = {}, context = {}) {
   A.summaryPoints = summaryPoints(A);
   A.summary = A.summaryPoints.join(' ');
   return A;
+}
+
+// The slides as the views show them: in their final order (deleted slides after), each with its text boxes in reading
+// order and its speaker notes, as indexes into tabs. Each box's tab is titled with its slide, for the record and lists.
+// d: the deck from slidesToDocs. tabs: the analysis' tabs, with their final text.
+function buildDeck(d, tabs, C) {
+  const ix = new Map(tabs.map((t, i) => [t.id, i]));
+  const finalOrder = d.orders.length ? d.orders[d.orders.length - 1].order : [];
+  const pos = new Map(finalOrder.map((id, i) => [id, i]));
+  const ids = d.slides.map(x => x.id);
+  const listed = finalOrder.concat(ids.filter(id => !pos.has(id)));
+  const slides = listed.map(id => {
+    const info = d.slides.find(x => x.id === id) || { id, created: -1, deleted: null };
+    return { id, number: pos.has(id) ? pos.get(id) + 1 : null, deleted: !pos.has(id), deletedAt: pos.has(id) ? null : info.deleted, created: info.created, boxes: [], notes: [], title: '', words: 0 };
+  });
+  const at = new Map(slides.map((x, i) => [x.id, i]));
+  const tabSlide = new Array(tabs.length).fill(-1);
+  const other = [];
+  for (const b of d.boxes.slice().sort(readingOrder)) {
+    const t = ix.get(b.tab);
+    if (t == null) continue;
+    const si = b.slide != null && at.has(b.slide) ? at.get(b.slide) : -1;
+    const S = slides[si];
+    const label = S ? (S.deleted ? 'Deleted slide' : 'Slide ' + S.number) + (b.notes ? ', speaker notes' : '') : 'Other text';
+    tabs[t].title = label;
+    tabs[t].slideTitle = isTitleBox(b);
+    if (!S) { other.push(t); continue; }
+    (b.notes ? S.notes : S.boxes).push(t);
+    tabSlide[t] = si;
+    S.words += tabs[t].words;
+    if (!S.title && isTitleBox(b) && !b.notes) S.title = firstLine(tabs[t].text || '');
+  }
+  for (const S of slides) {
+    if (S.title) continue;
+    const t = S.boxes.find(j => (tabs[j].text || '').trim());
+    if (t != null) { S.title = firstLine(tabs[t].text); continue; }
+    // A deleted slide is named by the text it had just before it went.
+    if (S.deleted && S.deletedAt > 0) {
+      for (const j of S.boxes) {
+        const before = textAt(C, tabs[j].seq, S.deletedAt - 1);
+        if (before.trim()) { S.title = firstLine(before); break; }
+      }
+    }
+  }
+  return { slides, orders: d.orders, other, tabSlide, ops: d.ops, unknownOps: d.unknownOps };
 }
 
 function startOfDay(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
@@ -289,42 +342,46 @@ export function stepBars(A, ends, from) {
   let a = from;
   for (const b of ends) {
     const ins = new Array(KIND_NAMES.length).fill(0);
-    let del = 0, style = 0, flags = 0, bulk = false, authors = 0;
+    let del = 0, style = 0, flags = 0, bulk = false, authors = 0, copied = 0;
     for (let i = a; i <= b; i++) {
       ins[A.kind[i]] += E.insNew[i];
       del += E.del[i]; style += E.styleOps[i]; flags |= E.flags[i];
+      if (E.flags[i] & EF.COPY) copied += E.insAll[i] - E.insNew[i];
       if (A.kind[i] === KIND.BULK || A.kind[i] === KIND.GEMINI) bulk = true;
       authors |= 1 << Math.min(30, E.uid[i]);
     }
-    bars.push({ a, b, t0: E.t[a], t1: E.t[b], ins, insTotal: sum(ins), del, style, flags, bulk, authors });
+    bars.push({ a, b, t0: E.t[a], t1: E.t[b], ins, insTotal: sum(ins), del, style, flags, bulk, authors, copied });
     a = b + 1;
   }
   return bars;
 }
 
-function dataWarnings({ raw, r, users, writer, teacher, tabs, stats, coarse, n, restores, granularity }) {
+function dataWarnings({ raw, r, users, writer, teacher, tabs, stats, coarse, n, restores, granularity, deck }) {
   const w = [];
+  const noun = deck ? 'presentation' : 'document';
   if (coarse) w.push({ id: 'coarse', level: 'strong', text: "This view is built from Google Drive's saved versions, not from the full edit log: it shows what changed between versions, with no typing rhythm, and sizes are per version, not per edit." });
   if (stats.baselineWordsAtStart > 0 || stats.baselineEntryChars > 0) {
     const words = stats.baselineWordsAtStart || 0;
     w.push({ id: 'baseline', level: 'strong', text: raw.consolidated
       ? `The available history begins with ${words.toLocaleString('en')} words already present: Google consolidated the oldest revisions, so earlier text counts as baseline text.`
-      : `This document began with text already present (${Math.round(stats.baselineShare * 100)}% of the final text is baseline text), for example from a copy, a template or an imported file. A copy of a document starts a new history.` });
+      : `This ${noun} began with text already present (${Math.round(stats.baselineShare * 100)}% of the final text is baseline text), for example from a copy, a template or an imported file. A copy of a ${noun} starts a new history.` });
   }
   if (raw.consolidated) w.push({ id: 'consolidated', level: 'strong', text: `Google has consolidated the oldest part of this history: the analysis runs from revision ${raw.startRev} of ${raw.revCount}${n ? ', ' + new Date(r.entries.t[0]).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : ''}.` });
   const others = users.filter((u, i) => i !== writer && i !== teacher && u.entries > 0);
-  if (others.length) w.push({ id: 'authors', level: 'note', text: `${others.length + 1} accounts edited this document. Statistics are for the writer, ${users[writer].name}; the others are listed under Authors.` });
+  if (others.length) w.push({ id: 'authors', level: 'note', text: `${others.length + 1} accounts edited this ${noun}. Statistics are for the writer, ${users[writer].name}; the others are listed under Authors.` });
   if (teacher >= 0 && users[teacher].entries > 0) w.push({ id: 'teacher', level: 'note', text: 'Your own edits are left out of the writer\'s statistics and shown greyed.' });
-  if (tabs.length > 1) w.push({ id: 'tabs', level: 'note', text: `This document has ${tabs.length} tabs. Statistics cover all of them.` });
+  if (tabs.length > 1 && !deck) w.push({ id: 'tabs', level: 'note', text: `This document has ${tabs.length} tabs. Statistics cover all of them.` });
+  if (deck && deck.slides.some(x => x.notes.length)) w.push({ id: 'notes', level: 'note', text: 'Speaker notes are part of the text: statistics cover the slides and their notes.' });
+  if (deck && deck.unknownOps.length) w.push({ id: 'slides-ops', level: 'note', text: `Google Slides recorded ${deck.unknownOps.length} kind${deck.unknownOps.length === 1 ? '' : 's'} of edit DocInsight does not know (code${deck.unknownOps.length === 1 ? '' : 's'} ${deck.unknownOps.map(u => u.code).join(', ')}). Pictures, shapes and layout are not shown in any case; if text you can see in the presentation is missing here, please report it from the Diagnostics page.` });
   if (restores.length) w.push({ id: 'restore', level: 'note', text: `An earlier version was restored ${restores.length === 1 ? 'once' : restores.length + ' times'}.` });
   let missing = 0;
   const E = r.entries;
   for (let i = 1; i < n; i++) { const d = E.rev[i] - E.rev[i - 1]; if (d > 1) missing += d - 1; }
   if (missing > 0 && !coarse) w.push({ id: 'missing', level: 'note', text: `${missing.toLocaleString('en')} revision numbers are missing from the log Google returned.` });
-  if (r.anomalies.drift > 0) w.push({ id: 'drift', level: 'strong', text: `${r.anomalies.drift} edits pointed past the end of the rebuilt text. The rebuilt text may differ from the document; please report this.` });
+  if (r.anomalies.drift > 0) w.push({ id: 'drift', level: 'strong', text: `${r.anomalies.drift} edits pointed past the end of the rebuilt text. The rebuilt text may differ from the ${noun}; please report this.` });
   if (n > BIG_HISTORY) w.push({ id: 'big', level: 'note', text: `A very long history (${n.toLocaleString('en')} entries).` });
   if (!coarse && granularity.level === 'batched') w.push({ id: 'granularity', level: 'note', text: 'Google stored this typing in batches of several characters, so the typing-rhythm indicators cannot be computed for this document.' });
-  if (n <= 1 || stats.insertedAll === 0) w.push({ id: 'empty', level: 'strong', text: 'This document has no history beyond its starting text.' });
+  if (n <= 1 || stats.insertedAll === 0) w.push({ id: 'empty', level: 'strong', text: `This ${noun} has no history beyond its starting text.` });
   return w;
 }
 
@@ -339,10 +396,12 @@ export function summaryPoints(A) {
   const fmt = t => new Date(t).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
   const mins = Math.round(s.activeMs / 60000);
   const parts = [];
-  parts.push(`Google's log holds ${A.entries.n.toLocaleString('en')} edits to this document between ${fmt(s.firstEdit)} and ${fmt(s.lastEdit)}.`);
+  const noun = A.meta.noun || 'document';
+  parts.push(`Google's log holds ${A.entries.n.toLocaleString('en')} edits to this ${noun} between ${fmt(s.firstEdit)} and ${fmt(s.lastEdit)}.`);
   parts.push(`${u ? u.name : 'The writer'} worked in ${s.sessions} session${s.sessions === 1 ? '' : 's'} with about ${mins} minute${mins === 1 ? '' : 's'} of active writing, and the final text has ${s.finalWords.toLocaleString('en')} words.`);
   const nb = A.bulk.filter(b => b.kind === KIND.BULK).length, ng = A.bulk.length - nb;
-  if (nb) parts.push(`${nb} bulk insertion${nb === 1 ? '' : 's'} (${A.settings.bulkChars} or more characters arriving in one edit) brought in text that makes up ${pct(s.bulkShare)} of the final document.`);
+  if (A.deck) parts.push(`The presentation has ${A.deck.slides.filter(x => !x.deleted).length} slide${A.deck.slides.filter(x => !x.deleted).length === 1 ? '' : 's'}${A.copies.length ? `; ${A.copies.length} edit${A.copies.length === 1 ? '' : 's'} copied existing text (a duplicated slide or text box), which is not counted as new writing` : ''}.`);
+  if (nb) parts.push(`${nb} bulk insertion${nb === 1 ? '' : 's'} (${A.settings.bulkChars} or more characters arriving in one edit) brought in text that makes up ${pct(s.bulkShare)} of the final ${noun}.`);
   else parts.push('No single edit inserted a large amount of text at once.');
   if (ng) parts.push(`${ng} insertion${ng === 1 ? '' : 's'} carry the signature of Gemini in Docs.`);
   if (s.baselineShare > 0) parts.push(`${pct(s.baselineShare)} of the final text was already present at the start of the history.`);
@@ -350,7 +409,7 @@ export function summaryPoints(A) {
   if (ph && ph.status === 'look') parts.push(`Fill-in placeholders or Markdown marks (such as [Your Name] or **bold** typed out) arrived in the writer's bulk insertions or chunks: ${ph.findings.filter(f => f.author === A.writer && (f.source === KIND.BULK || f.source === KIND.CHUNK || f.source === KIND.GEMINI)).length}.`);
   const flagged = A.indicators.filter(x => x.tier === 'indicator' && (x.status === 'flag' || x.status === 'look'));
   if (flagged.length) parts.push(`Indicators worth a look: ${flagged.map(x => x.title.toLowerCase()).join(', ')}.`);
-  parts.push('This describes the writing process as Google Docs recorded it; it does not say who wrote the text or how.');
+  parts.push(`This describes the writing process as ${A.meta.appName || 'Google Docs'} recorded it; it does not say who wrote the text or how.`);
   return parts;
 }
 

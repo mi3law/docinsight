@@ -3,7 +3,7 @@
 
 export const MESSAGES = Object.freeze({
   'no-access': 'You need edit access to this document to see its history.',
-  'not-a-doc': 'This file has no Google Docs history.',
+  'not-a-doc': 'This file has no Google Docs or Slides history.',
   'not-found': 'Google could not find this document. Check the link, or that you are signed in with the right account.',
   'signed-out': 'Google did not recognise your sign-in. Sign in to Google again, then reload the document.',
   'changed': 'Google changed something; DocInsight needs an update.',
