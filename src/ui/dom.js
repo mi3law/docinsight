@@ -43,6 +43,9 @@ const ICONS = {
   minus: [['path', { d: 'M3.5 8h9' }]],
   close: [['path', { d: 'M4 4l8 8M12 4l-8 8' }]],
   chevron: [['path', { d: 'M6 3.5L10.5 8 6 12.5' }]],   // points right; rotated in CSS where it should point elsewhere
+  up: [['path', { d: 'M3.5 10.5L8 6l4.5 4.5' }]],
+  down: [['path', { d: 'M3.5 5.5L8 10l4.5-4.5' }]],
+  search: [['circle', { cx: 7, cy: 7, r: 4.25 }], ['path', { d: 'M10.25 10.25L13.5 13.5' }]],
 };
 export function icon(name) {
   return svg('svg', { class: 'icon', viewBox: '0 0 16 16', width: 16, height: 16, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'aria-hidden': 'true', focusable: 'false' },

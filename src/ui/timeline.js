@@ -51,7 +51,8 @@ export function layout(bars, axis, width, collapseMs) {
   return { xs, ws, breaks, width };
 }
 
-// state: { bars, cur (bar index), rangeFrom (bar index or null), axis, level }
+// state: { bars, cur (bar index), rangeFrom (bar index or null), axis, level, found (optional: { bars: Set of the bar
+// indexes where text Find matched appeared, cur: the bar where the passage Find is on appeared, or -1) }
 // A: the analysis. handlers: { press(), select(i, shift), zoom(i, j) }
 export function renderTimeline(host, A, state, handlers) {
   const bars = state.bars;
@@ -71,6 +72,14 @@ export function renderTimeline(host, A, state, handlers) {
     root.append(svg('rect', { x: L.xs[a] - 1, y: TOP - 4, width: L.xs[b] + L.ws[b] - L.xs[a] + 2, height: H - TOP, class: 'tl-range' }));
   }
   if (bars[state.cur]) root.append(svg('rect', { x: L.xs[state.cur] - 2, y: TOP - 6, width: L.ws[state.cur] + 4, height: H - TOP + 4, class: 'tl-cur' }));
+
+  // Find: a column behind each step where a matching passage appeared, a stronger one for the passage Find is on. At
+  // least 5px wide, so it shows behind the thinnest bars.
+  if (state.found) for (const i of state.found.bars) {
+    if (!bars[i]) continue;
+    const w = Math.max(5, L.ws[i]), x = L.xs[i] + L.ws[i] / 2 - w / 2;
+    root.append(svg('rect', { x, y: TOP - 6, width: w, height: H - TOP + 4, class: 'tl-found' + (i === state.found.cur ? ' cur' : '') }));
+  }
 
   // Session boundaries (step axis) and collapsed breaks (clock axis).
   const E = A.entries;

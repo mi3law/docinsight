@@ -106,6 +106,8 @@ The reconstructed text at the chosen step. In v1 it is plain text with paragraph
 - **Origin.** Bulk insertions in one colour, typed text plain, Gemini and baseline text labelled, and later "automated-looking" spans in a third colour. The same colours appear in a minimap beside the document, so a paste-heavy document is recognisable at a glance.
 - **Author**, when more than one account edited the Doc.
 
+**Find in every version** (added 15 December 2026, v0.16.0). A search box above the document finds text as it stood after every entry, deleted and rewritten text included; Docs' own Find sees only the current text and Google's version history has none. A result is a *passage*: one place where the text stood, identified by the characters that spelled it, with the entries during which it stood. Words inserted inside it and removed again bring the same passage back; text replaced by the same text at the same place in one entry (streaming dictation rewriting its phrase, a suggestion accept, a restore) carries on as the same passage, so a dictated sentence is not counted once per update. Each passage is listed beside the document with when it appeared, its origin (the most common origin of its characters), its author when it is not the writer, its context, and whether it is in the final text or when it went. Enter steps through the passages in the order they appeared, opening the document at the step where each appeared (zooming in when the step would end after the passage went), highlighted over whatever mode is showing; the timeline marks the steps where passages appeared. Matching ignores case and treats curly and straight quotes, special spaces and line breaks alike; queries are at least 2 characters; at most 1,000 passages are listed. The search sweeps the history once, looking only around each entry's changes (a Fenwick tree over each tab's character sequence finds the visible characters there), so a 19,000-entry history searches in about 20 ms on a laptop; tests check every match after every entry against brute force on random histories.
+
 **Decision: separate modes with a one-key toggle, plus a minimap that always shows origin.** A time gradient and origin colours on the same text fight for the same channel; the minimap beside the document carries the origin colours in every mode, so a paste-heavy document stays recognisable while the teacher reads the age view. A combined view can be tried later if the two-mode version feels slow to use.
 
 ### Authors
@@ -124,7 +126,7 @@ The writer is the account with the most inserted characters, which is normally t
 
 ### Keyboard
 
-Left and Right move one step; Shift with them moves one burst; the bracket keys move one session; Home and End go to the first and last step; Space plays and pauses; the digit keys 1 to 4 switch the document modes; Escape closes the overlay.
+Left and Right move one step; Shift with them moves one burst; the bracket keys move one session; Home and End go to the first and last step; Space plays and pauses; the digit keys 1 to 4 switch the document modes; Command-F or Ctrl+F opens Find in every version (Enter and Shift+Enter, or Command-G or Ctrl+G, step through what it found); Escape closes the overlay.
 
 ### Error states
 

@@ -37,23 +37,26 @@ function activeTime(A) {
 }
 
 // opts: { tab (index; for a presentation, the slide choice: 0 all slides, 1… one slide), k (entry index: show the text
-// after it), kPrev (for before and after), mode }
+// after it), kPrev (for before and after), mode, found (optional: per character, 1 for text Find matched, 2 for the
+// passage Find is on) }. Returns the first change shown, the first character of the passage Find is on, if shown, and
+// the visible characters.
 export function renderDocument(host, A, opts) {
   const R = renderer(A, opts);
   if (A.deck) renderDeck(R, A, opts);
   else R.seq((A.tabs[opts.tab] || A.tabs[0]).seq);
-  const { blocks, first, visibleIds, marks } = R.done(!A.deck);
+  const { blocks, first, hit, visibleIds, marks } = R.done(!A.deck);
   const frag = document.createDocumentFragment();
   for (const b of blocks) frag.append(b);
   host.replaceChildren(frag);
   if (!visibleIds.length && !first && !marks) host.replaceChildren(el('p', { class: 'empty-doc' }, opts.k < 0 ? `The ${A.meta.noun || 'document'} is empty at its start.` : `The ${A.meta.noun || 'document'} is empty at this step.`));
-  return { first, visibleIds };
+  return { first, hit, visibleIds };
 }
 
 // Turns text sequences into paragraph blocks, in the chosen mode. seq() may be called several times (a presentation's
 // text boxes); soft() ends the paragraph in progress, mark() adds a heading line of DocInsight's own.
 function renderer(A, opts) {
   const { k, kPrev, mode } = opts;
+  const found = opts.found || null;
   const C = A.chars, E = A.entries;
   // The gradient runs from the start of the history to the step shown, so the newest text at this step is the strongest.
   const act = mode === 'age' && E.n ? activeTime(A) : null;
@@ -61,13 +64,15 @@ function renderer(A, opts) {
   const copyNote = A.deck ? ' (copied within the presentation)' : ' (copied within the document)';
   let bc = '';
   const newBlock = cls => el('div', { class: 'p' + (bc ? ' ' + bc : '') + (cls ? ' ' + cls : '') });
-  let block = newBlock(), runKey = null, runText = '', runTitle = null, first = null, marks = 0;
+  let block = newBlock(), runKey = null, runText = '', runTitle = null, first = null, hit = null, marks = 0;
   const blocks = [];
   const visibleIds = [];
   const flush = () => {
     if (!runText) return;
     const s = el('span', runKey ? { class: runKey, title: runTitle } : null, runText);
-    if (!first && (runKey === 'add' || runKey === 'del' || runKey === 'add teacher')) first = s;
+    const base = runKey ? runKey.replace(/ found( found-cur)?$/, '') : '';
+    if (!first && (base === 'add' || base === 'del' || base === 'add teacher')) first = s;
+    if (!hit && runKey && runKey.endsWith(' found-cur')) hit = s;
     block.append(s);
     runText = '';
   };
@@ -117,6 +122,8 @@ function renderer(A, opts) {
       }
       if (C.flag[id] & SUGGDEL) key += ' sdel';
       if (C.flag[id] & PLACEHOLDER) { key += ' ph'; title = (title ? title + ' · ' : '') + 'placeholder or Markdown mark'; }
+      // Find's matches come last in the key, so the span for the passage Find is on can be recognised.
+      if (found && found[id]) key += found[id] === 2 ? ' found found-cur' : ' found';
       if (key !== runKey || title !== runTitle) { flush(); runKey = key; runTitle = title; }
       const c = C.code[id];
       if (c === 10) { endBlock(); continue; }
@@ -134,7 +141,7 @@ function renderer(A, opts) {
     flush();
     bc = '';
   };
-  const done = trailing => { if (trailing) endBlock(); else soft(); return { blocks, first, visibleIds, marks }; };
+  const done = trailing => { if (trailing) endBlock(); else soft(); return { blocks, first, hit, visibleIds, marks }; };
   return { seq, soft, mark, has, done };
 }
 
