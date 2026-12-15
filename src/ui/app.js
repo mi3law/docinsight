@@ -13,6 +13,7 @@ import { normalizeSettings, DEFAULTS, LABELS } from '../engine/settings.js';
 import { definitions } from '../engine/definitions.js';
 import { buildRecordHtml, recordJson } from '../engine/record.js';
 import { isDocInsightError, MESSAGES } from '../engine/errors.js';
+import { searchHistory, idsAt, MIN_QUERY } from '../engine/search.js';
 
 let activeKeys = null, activeResize = null;   // one interface per page: a new one replaces the old one's listeners
 const LEVEL_NAMES = { auto: 'Auto', session: 'Sessions', minute: 'Minutes', burst: 'Bursts', entry: 'Single entries' };
@@ -34,6 +35,8 @@ export function startApp(root, opts) {
     raw: null, A: null, settings: normalizeSettings({}), context: Object.assign({}, opts.context || {}), notes: opts.notes || '',
     tab: 0, mode: 'change', axis: 'step', level: 'auto', zoom: null, zoomStack: [], ends: null, bars: [], cur: 0, rangeFrom: null, playing: null, speed: 3,
     tlHidden: readFlag(HIDE_KEY), docHidden: readFlag(DOC_KEY), sideHidden: readFlag(SIDE_KEY) && !readFlag(DOC_KEY),
+    // Find in every version: the query, its result (search.js), the passage Find is on, and the characters to highlight.
+    find: { query: '', res: null, A: null, cur: -1, marks: null, marked: [], scroll: false },
   };
   let D = definitions(st.settings);
 
@@ -224,7 +227,8 @@ export function startApp(root, opts) {
 
   // ---- Building the main view ----
   let tlHost, scrub, stepInfo, docHost, minimap, modeButtons, rangeNote, levelSelect, axisButtons, zoomInBtn, zoomOutBtn, playBtn, tabSelect;
-  let timeline, tlToggle, dock, docPanel, docWrap, layout, docCollapse, sideCollapse, docRail, sideRail;
+  let timeline, tlToggle, dock, docPanel, docWrap, layout, docCollapse, sideCollapse, docRail, sideRail, summary, side;
+  let findInput, findPrev, findNext, findStatus, findListBtn, findPanel, findItems = [], findTimer = 0;
 
   function build() {
     const A = st.A;
@@ -271,14 +275,15 @@ export function startApp(root, opts) {
     docCollapse = iconButton('chevron', 'Collapse the ' + noun, () => setCollapsed('doc', true), 'ghost small collapse-btn doc-collapse', `Collapse the ${noun} so the summary takes the full width`);
     docPanel = el('section', { class: 'panel document', 'aria-labelledby': 'h-doc' },
       el('div', { class: 'doc-controls' }, el('h2', { id: 'h-doc' }, deck ? 'Presentation' : 'Document'), modeButtons, tabSelect, originKey(), docCollapse),
-      rangeNote, docWrap);
+      el('div', { class: 'doc-sub' }, rangeNote, findBar(noun)), docWrap);
     // A jump from a side panel shows the document, so it opens the document if it was collapsed.
     const jump = e => { if (st.docHidden) setCollapsed('doc', false, false); goToEntry(e, { mode: 'change', reveal: true }); };
-    const summary = summaryPanel(A, openDef);
+    summary = summaryPanel(A, openDef);
     sideCollapse = iconButton('chevron', 'Collapse the summary', () => setCollapsed('side', true), 'ghost small collapse-btn side-collapse', 'Collapse the summary panels so the document takes the full width');
     summary.prepend(sideCollapse);
-    const side = el('aside', { class: 'side' },
-      summary, bulkPanel(A, jump, openDef), indicatorsPanel(A, openDef, jump),
+    findPanel = el('section', { class: 'panel find-panel', 'aria-labelledby': 'h-find', hidden: true });
+    side = el('aside', { class: 'side' },
+      findPanel, summary, bulkPanel(A, jump, openDef), indicatorsPanel(A, openDef, jump),
       authorsPanel(A, openDef, store.setMe ? { setMe } : null), chartsPanel(A, openDef));
     docRail = rail(deck ? 'Presentation' : 'Document', 'Show the ' + noun, () => setCollapsed('doc', false), 'doc-rail');
     sideRail = rail('Summary', 'Show the summary panels', () => setCollapsed('side', false), 'side-rail');
@@ -286,7 +291,189 @@ export function startApp(root, opts) {
     body.replaceChildren(...[warningsBanner(A), dock, layout].filter(Boolean));
     showTimeline();
     showCollapsed();
+    // A new analysis (new thresholds, "This is my account") searches again for what Find held.
+    if (st.find.query) { findInput.value = st.find.query; runFind(true); }
     update(true);
+  }
+
+  // ---- Find in every version ----
+  // Searches the text as it stood after every entry, deleted text included (src/engine/search.js). Each passage found
+  // is listed in the side column; Enter and the arrows go from one to the next in the order they appeared.
+  function findBar(noun) {
+    findInput = el('input', { type: 'search', class: 'find-input', placeholder: `Find in every version`, 'aria-label': `Find text in every version of the ${noun}, deleted text included`,
+      title: `Find text in every version of the ${noun}, deleted text included (${navigator.platform && /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+'}F)`,
+      autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search',
+      on: { input: () => { clearTimeout(findTimer); findTimer = setTimeout(() => runFind(), 250); }, keydown: findKeys } });
+    findPrev = iconButton('up', 'Previous passage', () => stepFind(-1), 'small', 'Previous passage (Shift+Enter)');
+    findNext = iconButton('down', 'Next passage', () => stepFind(1), 'small', 'Next passage (Enter)');
+    findStatus = el('span', { class: 'find-status', 'aria-live': 'polite' });
+    findListBtn = button('List', showFindList, 'ghost find-list-btn', 'Show the list of passages found');
+    return el('div', { class: 'find-bar', role: 'search' },
+      el('span', { class: 'find-field' }, icon('search'), findInput), el('div', { class: 'btn-pair' }, findPrev, findNext), findStatus, findListBtn);
+  }
+
+  function findKeys(ev) {
+    if (ev.key === 'Enter') { ev.preventDefault(); runFind(); stepFind(ev.shiftKey ? -1 : 1); }
+    else if (ev.key === 'Escape') {
+      ev.preventDefault();
+      if (findInput.value) { findInput.value = ''; runFind(); } else findInput.blur();
+    }
+  }
+
+  function openFind() {
+    if (st.docHidden) setCollapsed('doc', false, false);
+    findInput.focus();
+    findInput.select();
+  }
+
+  // Runs the search for what the box holds, unless it already has (force: again, on a new analysis).
+  function runFind(force) {
+    clearTimeout(findTimer);
+    const F = st.find, q = findInput.value.trim();
+    if (!force && q === F.query && F.A === st.A && (F.res || q.length < MIN_QUERY)) return;
+    F.query = q; F.A = st.A; F.cur = -1; F.marked = [];
+    F.res = q.length >= MIN_QUERY ? searchHistory(st.A, q) : null;
+    F.marks = F.res && F.res.passages.length ? new Uint8Array(st.A.chars.n) : null;
+    renderFindPanel();
+    update(false);
+  }
+
+  function stepFind(dir) {
+    const res = st.find.res;
+    if (!res || !res.passages.length) return;
+    const N = res.passages.length, c = st.find.cur;
+    goToPassage(c < 0 ? (dir > 0 ? 0 : N - 1) : (c + dir + N) % N);
+  }
+
+  // Shows passage i where it appeared, and scrolls the document to it.
+  function goToPassage(i, fromList) {
+    const F = st.find, A = st.A, p = F.res && F.res.passages[i];
+    if (!p) return;
+    pause();
+    if (st.docHidden) setCollapsed('doc', false, false);
+    F.cur = i; F.scroll = true;
+    // Its first appearance runs on through the spans it carried on in, until it went.
+    let j = 0;
+    while (j + 1 < p.spans.length && p.spans[j + 1][0] === p.spans[j][1]) j++;
+    const until = p.spans[j][1], at = Math.max(0, p.start);
+    if (st.zoom && (at < st.zoom[0] || at > st.zoom[1])) { st.zoom = null; st.zoomStack = []; regroup(); }
+    st.rangeFrom = null;
+    st.cur = barOfEntry(at);
+    // A step that ends after the passage went would not show it: zoom in so that the step holding it ends before then.
+    if (until > at && st.bars[st.cur].b >= until) {
+      st.zoomStack.push(st.zoom);
+      st.zoom = [st.bars[st.cur].a, until - 1];
+      regroup();
+      st.cur = barOfEntry(at);
+    }
+    // Its tab, or (a presentation showing one slide) its slide.
+    if (A.deck) { if (st.tab !== 0) { const si = A.deck.tabSlide[p.tab]; st.tab = si >= 0 ? si + 1 : A.deck.slides.length + 1; } }
+    else if (A.tabs.length > 1) st.tab = p.tab;
+    if (tabSelect) tabSelect.value = String(st.tab);
+    findItems.forEach((b, x) => { b.classList.toggle('cur', x === i); b.setAttribute('aria-current', String(x === i)); });
+    if (!fromList) revealFindItem(i);
+    revealDoc();
+    update(true);
+  }
+
+  // Keeps the current passage in view in the list, when the side column scrolls on its own (wide windows).
+  function revealFindItem(i) {
+    const item = findItems[i];
+    if (!item || st.sideHidden || getComputedStyle(side).overflowY === 'visible') return;
+    const r = item.getBoundingClientRect(), b = side.getBoundingClientRect();
+    if (r.top < b.top || r.bottom > b.bottom) side.scrollTop += r.top - b.top - b.height / 3;
+  }
+
+  function showFindList() {
+    if (st.sideHidden) setCollapsed('side', false, false);
+    if (getComputedStyle(side).overflowY !== 'visible') side.scrollTop = 0;
+    else findPanel.scrollIntoView({ block: 'start' });
+    (findItems[Math.max(0, st.find.cur)] || findPanel).focus({ preventScroll: true });
+  }
+
+  // Whether the document view, as set, shows passage p's tab or slide.
+  function findShown(p) {
+    const A = st.A;
+    if (A.deck) { if (st.tab === 0) return true; const si = A.deck.tabSlide[p.tab]; return si >= 0 ? si + 1 === st.tab : st.tab === A.deck.slides.length + 1; }
+    return A.tabs.length < 2 || p.tab === st.tab;
+  }
+
+  function renderFindPanel() {
+    const res = st.find.res, A = st.A, E = A.entries, noun = A.meta.noun || 'document';
+    findItems = [];
+    if (!res) { findPanel.hidden = true; summary.prepend(sideCollapse); return; }
+    const N = res.passages.length, q = '“' + res.query + '”';
+    const when = e => (e < 0 ? 'When the history begins' : fmtDateTime(E.t[e]));
+    const fate = p => {
+      const back = p.appeared.length - 1, gone = p.spans[p.spans.length - 1][1];
+      if (p.inFinal) return back ? `Removed and back ${back === 1 ? 'once' : back + ' times'}; in the final text` : 'Still in the final text';
+      const t0 = E.t[Math.max(0, p.appeared[p.appeared.length - 1])];
+      const ms = E.t[gone] - t0;
+      return `Removed ${fmtDateTime(E.t[gone])} (${ms < 1000 ? 'within a second' : fmtDuration(ms) + ' later'})` + (back ? `, after ${p.appeared.length} appearances` : '');
+    };
+    const cut = (s, n, end) => (s.length <= n ? s : end ? s.slice(0, n).replace(/\s+\S*$/, '') + '…' : '…' + s.slice(-n).replace(/^\S*\s+/, ''));
+    findPanel.hidden = false;
+    findPanel.replaceChildren(sideCollapse,
+      el('h2', { id: 'h-find' }, 'Found in the history', defLink('find', openDef, 'find')),
+      el('p', { class: 'find-summary' }, !N ? `${q} is not in any version of the ${noun}.`
+        : `${fmtInt(N)} passage${N === 1 ? '' : 's'} with ${q}: ${fmtInt(res.inFinal)} in the final text, ${fmtInt(res.removed)} removed along the way.`
+          + (res.truncated ? ` Only the first ${fmtInt(N)} to appear are listed; a longer query narrows it.` : '')),
+      N ? el('ol', { class: 'bulk-list find-list' }, res.passages.map((p, i) => {
+        const o = KIND_STYLE[p.origin], u = p.author >= 0 && p.author !== A.writer ? A.users[p.author] : null;
+        const b = el('button', { type: 'button', class: 'bulk-item find-item' + (p.inFinal ? '' : ' gone') + (i === st.find.cur ? ' cur' : ''), 'aria-current': String(i === st.find.cur), on: { click: () => goToPassage(i, true) } },
+          el('span', { class: 'when' }, when(p.start),
+            el('span', { class: 'tag' }, el('i', { class: 'sw p-' + (o.pattern || 'none'), style: `background-color:${o.color}` }), o.name),
+            u ? el('span', { class: 'tag' }, u.name) : null),
+          el('span', { class: 'find-snippet' }, cut(p.before, 50, false), el('mark', {}, p.text), cut(p.after, 50, true)),
+          el('span', { class: 'size' }, fate(p)));
+        findItems.push(b);
+        return el('li', {}, b);
+      })) : null);
+  }
+
+  // The highlight for the step shown: every passage standing there (in before and after, also those the step removed),
+  // the one Find is on most strongly. Returns how many stand in the part of the document shown.
+  function markFound(k, kPrev) {
+    const F = st.find;
+    if (!F.marks) return 0;
+    for (const id of F.marked) F.marks[id] = 0;
+    F.marked.length = 0;
+    let here = 0;
+    F.res.passages.forEach((p, i) => {
+      let ids = idsAt(p, k);
+      if (ids && findShown(p)) here++;
+      if (!ids && st.mode === 'change') ids = idsAt(p, kPrev);
+      if (!ids) return;
+      const v = i === F.cur ? 2 : 1;
+      for (const id of ids) { F.marks[id] = v; F.marked.push(id); }
+    });
+    return here;
+  }
+
+  // The steps where passages appeared, for the timeline.
+  function foundBars() {
+    const res = st.find.res, bars = st.bars;
+    if (!res || !res.passages.length || !bars.length) return null;
+    const set = new Set(), a0 = bars[0].a, b1 = bars[bars.length - 1].b;
+    let cur = -1;
+    res.passages.forEach((p, i) => {
+      for (const e of p.appeared) {
+        const x = Math.max(0, e);
+        if (x < a0 || x > b1) continue;
+        const bi = barOfEntry(x);
+        set.add(bi);
+        if (i === st.find.cur && e === p.start) cur = bi;
+      }
+    });
+    return { bars: set, cur };
+  }
+
+  function showFindStatus(here) {
+    const F = st.find, res = F.res, N = res ? res.passages.length : 0;
+    findStatus.textContent = !F.query ? '' : !res ? `Type at least ${MIN_QUERY} characters` : !N ? 'Not in any version'
+      : `${F.cur >= 0 ? `${fmtInt(F.cur + 1)} of ${fmtInt(N)}` : `${fmtInt(N)} passage${N === 1 ? '' : 's'}`} · ${here ? fmtInt(here) : 'none'} at this step`;
+    findPrev.disabled = findNext.disabled = !N;
+    findListBtn.hidden = !N;
   }
 
   // ---- Collapsing the document or the side panels: the other takes the full width; never both at once ----
@@ -351,7 +538,7 @@ export function startApp(root, opts) {
     const A = st.A, bars = st.bars;
     if (!bars.length) { body.querySelector('.main-col') && (stepInfo.textContent = 'No steps.'); return; }
     st.cur = Math.max(0, Math.min(bars.length - 1, st.cur));
-    if (!st.tlHidden) renderTimeline(tlHost, A, { bars, cur: st.cur, rangeFrom: st.rangeFrom, axis: st.axis }, {
+    if (!st.tlHidden) renderTimeline(tlHost, A, { bars, cur: st.cur, rangeFrom: st.rangeFrom, axis: st.axis, found: foundBars() }, {
       press: pause,
       select: (i, shift) => { if (shift) st.rangeFrom = st.rangeFrom == null ? st.cur : st.rangeFrom; else st.rangeFrom = null; st.cur = i; update(true); },
       zoom: (i, j) => { st.zoomStack.push(st.zoom); st.zoom = [bars[i].a, bars[j].b]; regroup(); st.cur = st.bars.length - 1; st.rangeFrom = null; update(true); },
@@ -373,21 +560,39 @@ export function startApp(root, opts) {
     stepInfo.textContent = `Step ${fmtInt(st.cur + 1)} of ${fmtInt(bars.length)} (${lvl}${st.level === 'auto' ? ', chosen automatically' : ''}${st.zoom ? ', zoomed in' : ''}) · ${fmtDateTime(b.t0)}${b.t1 - b.t0 >= 60000 ? ' to ' + fmtDateTime(b.t1) + ' (' + fmtDuration(b.t1 - b.t0) + ')' : ''} · ${fmtInt(b.b - b.a + 1)} entr${b.b === b.a ? 'y' : 'ies'} · +${fmtInt(b.insTotal)} / −${fmtInt(b.del)} characters${b.copied ? ` · ${fmtInt(b.copied)} copied within the presentation` : ''}${b.bulk ? ' · bulk insertion' : ''}`;
     rangeNote.textContent = st.rangeFrom != null ? `Before and after shows the net change over steps ${lo + 1} to ${hi + 1}: +${fmtInt(ins)} / −${fmtInt(del)} characters.` : st.mode === 'change' ? 'Highlighted: what this step added. Struck through: what it removed.' : '';
 
+    showFindStatus(markFound(k, kPrev));
     measure();
-    const { first, visibleIds } = renderDocument(docHost, A, { tab: st.tab, k, kPrev, mode: st.mode });
+    const { first, hit, visibleIds } = renderDocument(docHost, A, { tab: st.tab, k, kPrev, mode: st.mode, found: st.find.marks });
     const changed = new Set();
     for (const id of visibleIds) if (A.chars.ins[id] > kPrev) changed.add(id);
     renderMinimap(minimap, A, visibleIds, changed);
     const key = document.getElementById('origin-key');
     if (key) key.replaceChildren(...modeKey(A));
     // Bring the first change into view by scrolling the document's own box only. (scrollIntoView would also scroll the
-    // page, moving the timeline out from under the pointer.) Its paragraph is laid out first: paragraphs off screen are
-    // skipped (content-visibility) and keep a one-line placeholder height until drawn, which would leave nothing to scroll to.
-    if (scrollDoc && first) {
-      const para = first.closest('.p');
-      if (para) para.style.contentVisibility = 'visible';
-      const r = first.getBoundingClientRect(), h = docHost.getBoundingClientRect();
-      if (r.top < h.top || r.bottom > h.bottom) docHost.scrollTop += r.top - h.top - Math.max(0, (docHost.clientHeight - r.height) / 2);
+    // page, moving the timeline out from under the pointer.) Its paragraph, and the paragraphs before it that could share
+    // the box with it, are laid out first: paragraphs off screen are skipped (content-visibility) and keep a one-line
+    // placeholder height until drawn, which would leave nothing to scroll to, or push the change down once drawn.
+    // After a jump from Find, the passage it is on comes first.
+    const fromFind = st.find.scroll && hit, target = fromFind ? hit : first;
+    st.find.scroll = false;
+    if (scrollDoc && target) {
+      const para = target.closest('.p');
+      for (let q = para, i = 0; q && i < 60; q = q.previousElementSibling, i++) q.style.contentVisibility = 'visible';
+      // Centred in the part of the box inside the window: until the warnings above the timeline have scrolled away, the
+      // bottom of the box sits below it.
+      const r = target.getBoundingClientRect(), h = docHost.getBoundingClientRect();
+      const bottom = Math.min(h.bottom, window.innerHeight), seen = Math.max(40, bottom - h.top);
+      if (r.top < h.top || r.bottom > bottom) docHost.scrollTop += r.top - h.top - Math.max(0, (seen - r.height) / 2);
+      // A passage near the end of the text can stay below the window when the box can scroll no further: the page
+      // scrolls up as far as the bottom of the document box, as the wheel over the text would.
+      const below = fromFind ? target.getBoundingClientRect().bottom + 40 - window.innerHeight : 0;
+      if (below > 0) {
+        const root = document.scrollingElement || document.documentElement;
+        // No further than the pinned timeline can still move up with the page, so the document's top stays below it.
+        const room = Math.min(dock.getBoundingClientRect().top - header.getBoundingClientRect().bottom,
+          docPanel.getBoundingClientRect().bottom + 12 - window.innerHeight, root.scrollHeight - root.clientHeight - root.scrollTop);
+        if (room > 0) window.scrollBy(0, Math.min(room, below));
+      }
     }
   }
 
@@ -435,6 +640,9 @@ export function startApp(root, opts) {
   document.addEventListener('keydown', activeKeys = ev => {
     if (!st.A || !st.bars.length) { if (ev.key === 'Escape' && actions.close) actions.close(); return; }
     if (document.querySelector('dialog[open]')) return;
+    // ⌘F / Ctrl+F opens Find in every version (the browser's own find sees only the step shown); ⌘G / Ctrl+G goes on.
+    if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && (ev.key === 'f' || ev.key === 'F') && findInput) { ev.preventDefault(); openFind(); return; }
+    if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && (ev.key === 'g' || ev.key === 'G') && st.find.res) { ev.preventDefault(); runFind(); stepFind(ev.shiftKey ? -1 : 1); return; }
     const t = ev.target;
     if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type !== 'range'))) return;
     const k = ev.key;

@@ -81,10 +81,18 @@ document (Escape closes it; **Pop out** opens it in its own tab for a second scr
   insertions, chunks, baseline and Gemini-like text marked), **4 Author**. The strip beside the text always shows origin.
 - **The side panel**: a plain-language summary, the statistics, each bulk insertion (click one to jump there), the
   indicators, the authors and charts. Every number has a **?** with its definition.
+- **Find in every version** (⌘F or Ctrl+F, or the box above the document): finds words in the text as it stood at
+  every step, including text that was later deleted or rewritten. Docs' own Find sees only today's text, and Google's
+  version history has no search. Each place the words stood is one passage, listed beside the document: when it
+  appeared, how it arrived (typed, bulk insertion, baseline text and so on), who wrote it, and whether it is still there
+  or when it was removed. Enter goes to the next passage (Shift+Enter, the previous) and opens the document at the step
+  where it appeared, highlighted; the timeline marks those steps. Useful for "when did this sentence get here, and how?"
+  and for a phrase the student pasted and then deleted, such as a chatbot's "As an AI language model" or a placeholder.
+  Capitals, curly quotes and line breaks are matched loosely.
 - **Collapsing**: the chevron by **Document** or **Summary** folds that section into a slim strip (click the strip to
   bring it back), and the other takes the full width. Only one folds at a time; the choice is remembered per browser.
 
-Keys: ← → one step · Shift+← → one burst · [ ] one session · Home / End · Space play or pause · + − zoom · 1 to 4 views · T hide the timeline · Escape close.
+Keys: ← → one step · Shift+← → one burst · [ ] one session · Home / End · Space play or pause · + − zoom · 1 to 4 views · T hide the timeline · ⌘F or Ctrl+F find in every version (Enter next, Shift+Enter previous, ⌘G or Ctrl+G next) · Escape close.
 Shift-click a second bar to see the net change over a range of steps.
 
 **Your own edits** are left out of the student's statistics. If DocInsight doesn't recognise your account, press

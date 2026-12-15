@@ -5,6 +5,7 @@
   --bg: #f4f6fa; --surface: #ffffff; --ink: #1d2433; --muted: #5b6478; --line: #dde2ec; --line-2: #c9d0de;
   --accent: #2f4aa8; --accent-ink: #ffffff; --focus: #ffb300;
   --add-bg: #c9f0d3; --add-ink: #0d4d22; --del-bg: #ffd9d6; --del-ink: #8a1c13;
+  --found-bg: #ffe45c; --found-cur-bg: #ff9b3d; --found-ink: #1d2433; --found-ring: #b38a00; --found-cur-ring: #d35f00;
   --flag: #b86e00; --look: #8a5a00; --ok: #1e7b45; --na: #6b7385; --flag-bg: #fff1d6; --look-bg: #fff8e5; --ok-bg: #e8f5ec; --na-bg: #eef0f4;
   --o1: #cfeee2; --o2: #ffe3a3; --o3: #e3e6ec; --o4: #ddd8fa; --o5: #cfe8cf; --o6: #fbdbe7; --o7: #fddccb;
   --a0: #d6e2fb; --a1: #fbe0cc; --a2: #cdeee6; --a3: #eadcf3; --a4: #f7d4d0; --a5: #d9dde3; --a6: #ecefc8; --a7: #f4d5e6;
@@ -19,6 +20,7 @@
     --bg: #14171f; --surface: #1c202a; --ink: #e9ecf3; --muted: #a5adbf; --line: #2e3442; --line-2: #3b4253;
     --accent: #7d95f0; --accent-ink: #0e1220;
     --add-bg: #1f5232; --add-ink: #c9f0d3; --del-bg: #5e2420; --del-ink: #ffd9d6;
+    --found-bg: #e8cf4a; --found-cur-bg: #ff9b3d; --found-ring: #fff3a8; --found-cur-ring: #ffc285;
     --flag-bg: #4a3510; --look-bg: #3d3214; --ok-bg: #173a26; --na-bg: #262b36; --flag: #ffc35c; --look: #f2cf74; --ok: #7fd6a0; --na: #a5adbf;
     --o1: #1d4c3c; --o2: #5c4710; --o3: #3a3f4a; --o4: #3b3367; --o5: #1f4a1f; --o6: #5a2f42; --o7: #5e3220;
     --a0: #27406e; --a1: #5c3a22; --a2: #1f4d44; --a3: #47325a; --a4: #5a2c27; --a5: #3a3f48; --a6: #4a4d22; --a7: #563048;
@@ -109,6 +111,8 @@ html { scroll-padding-top: calc(var(--head-h, 0px) + var(--dock-h, 0px)); }
 .tl-flag { fill: var(--flag); }
 .tl-restore { fill: none; stroke: #e87ba4; stroke-width: 2; }
 .tl-other { fill: var(--ink); fill-opacity: .55; }
+.tl-found { fill: var(--found-bg); fill-opacity: .55; rx: 2; }
+.tl-found.cur { fill: var(--found-cur-bg); fill-opacity: .75; }
 .tl-bar:hover rect:first-child { filter: brightness(1.1); }
 /* The play button: the icon and a label, so a newcomer sees how to replay the writing. Both labels share one grid
    cell (the other hidden), so the button keeps the width of the longer one and the controls beside it stay put. */
@@ -138,9 +142,22 @@ html { scroll-padding-top: calc(var(--head-h, 0px) + var(--dock-h, 0px)); }
 /* Document */
 .range-note { margin: 0 0 6px; color: var(--muted); min-height: 1.2em; }
 .origin-key { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; align-items: center; }
-/* Tall enough to fill the window below the pinned timeline (104px: the panel's own heading, note and padding). The
-   explicit row lets the box shrink: the minimap canvas would otherwise hold it at its last drawn height. */
-.doc-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 16px; grid-template-rows: minmax(0, 1fr); gap: 8px; height: max(280px, calc(100vh - var(--head-h, 52px) - var(--dock-h, 340px) - 104px)); }
+/* Tall enough to fill the window below the pinned timeline (116px: the panel's own heading, the row with the note and
+   Find, and padding). The explicit row lets the box shrink: the minimap canvas would otherwise hold it at its last
+   drawn height. */
+.doc-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 16px; grid-template-rows: minmax(0, 1fr); gap: 8px; height: max(280px, calc(100vh - var(--head-h, 52px) - var(--dock-h, 340px) - 116px)); }
+/* The note on the view and Find in every version share a row; Find goes to the right, or below on a narrow panel. */
+.doc-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 0 0 6px; }
+.doc-sub .range-note { margin: 0; flex: 1 1 240px; }
+.find-bar { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; }
+.find-field { position: relative; display: inline-flex; align-items: center; }
+.find-field .icon { position: absolute; left: 8px; color: var(--muted); pointer-events: none; }
+.find-input { width: 15em; padding: 4px 8px 4px 30px; height: 28px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; }
+.find-input:focus { border-color: var(--accent); outline: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); outline-offset: 0; }
+.find-bar .btn.icon-btn.small { width: 28px; height: 28px; }
+.find-status { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.find-status:empty { display: none; }
+.btn.find-list-btn { padding: 3px 10px; font-size: 13px; }
 @media (max-height: 560px) { .doc-wrap { height: min(70vh, 720px); } }
 /* Wide windows: the side panels scroll in their own column beside the document, so the timeline, the document and
    the panels all stay in view. Narrow windows stack them and scroll the page as usual.
@@ -210,6 +227,10 @@ html { scroll-padding-top: calc(var(--head-h, 0px) + var(--dock-h, 0px)); }
 .bulk-list.small .bulk-item.ph-item { border-left-color: #c2410c; }
 .a0 { background: var(--a0); } .a1 { background: var(--a1); } .a2 { background: var(--a2); } .a3 { background: var(--a3); }
 .a4 { background: var(--a4); } .a5 { background: var(--a5); } .a6 { background: var(--a6); } .a7 { background: var(--a7); } .abase { color: var(--muted); font-style: italic; }
+/* Find: every match at the step shown in yellow, the passage Find is on in orange, over whatever the view's colour is. */
+/* A darker ring keeps a match distinct from the pale yellow of bulk insertions in the origin view. */
+.doc-text .found { background: var(--found-bg); color: var(--found-ink); opacity: 1; border-radius: 2px; box-shadow: 0 0 0 1px var(--found-ring); }
+.doc-text .found-cur { background: var(--found-cur-bg); box-shadow: 0 0 0 2px var(--found-cur-ring); }
 /* Age: the shades are theme variables (see :root), so dark mode keeps its light text readable. */
 .age0 { background: var(--age0); } .age1 { background: var(--age1); } .age2 { background: var(--age2); } .age3 { background: var(--age3); } .age4 { background: var(--age4); }
 .age5 { background: var(--age5); } .age6 { background: var(--age6); } .age7 { background: var(--age7); }
@@ -263,6 +284,18 @@ details > summary { cursor: pointer; }
 .authors .counts { grid-column: 2 / 4; color: var(--muted); font-size: 12px; }
 .authors li > button { grid-column: 2 / 4; justify-self: start; font-size: 12px; }
 .authors li.teacher .name { opacity: .6; }
+
+/* Find in every version: the list of passages found */
+.find-summary { margin: 6px 0 4px; }
+.find-item { border-left-color: var(--found-bg); }
+.find-item.gone { border-left-color: var(--del-ink); }
+.find-item.cur { border-color: var(--accent); border-left-color: var(--found-cur-bg); box-shadow: 0 0 0 1px var(--accent); }
+.find-item .when { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; }
+.find-item .tag { display: inline-flex; align-items: center; gap: 4px; }
+.find-item .tag .sw { width: 9px; height: 9px; border-radius: 2px; }
+.find-snippet { font-family: Georgia, serif; overflow-wrap: anywhere; color: var(--ink); }
+.find-snippet mark { background: var(--found-bg); color: var(--found-ink); border-radius: 2px; padding: 0 1px; }
+.find-item.gone .find-snippet mark { text-decoration: line-through; text-decoration-color: var(--del-ink); }
 
 /* Dialogs */
 .dlg { border: 1px solid var(--line); border-radius: 10px; max-width: 640px; width: calc(100% - 32px); padding: 18px 20px; background: var(--surface); color: var(--ink); }
