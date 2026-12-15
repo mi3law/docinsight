@@ -1,9 +1,10 @@
 // The timeline: one bar per step, inserted text stacked above the axis by kind, deletions below, flags as markers.
 // Two x-axis modes: by step (equal widths) and by clock (real time, long gaps collapsed into marked breaks).
+// A dashed line marks a new session (by step); a solid line, dated in the strip above the bars, marks a new day.
 
-import { svg, KIND_STYLE, fmtDateTime, fmtInt, fmtDuration } from './dom.js';
+import { svg, KIND_STYLE, fmtDateTime, fmtDate, fmtInt, fmtDuration } from './dom.js';
 
-const H = 178, AXIS = 122, UP = 100, DOWN = 44, TOP = 16;
+const H = 178, AXIS = 122, UP = 100, DOWN = 44, TOP = 16, BAND = 14;   // BAND: the strip above the plot for day labels
 const KIND_DELETE = 7, KIND_STYLE_ONLY = 8;
 const STACK = [3, 0, 10, 1, 6, 5, 4, 2];   // baseline, typed, dictated, chunk, restored, suggestion, Gemini, bulk (top)
 
@@ -18,6 +19,28 @@ function patterns() {
   p('di-hline', [line({ x1: 0, y1: 3, x2: 6, y2: 3 })]);
   p('di-bslash', [line({ x1: 0, y1: 0, x2: 6, y2: 6 })]);
   return defs;
+}
+
+// Where a new session starts between consecutive bars: [{ i, day, t }], one for each bar i whose first entry is in a
+// different session from the bar before; t is that session's start, and day is true when it starts on a different
+// calendar day (in the viewer's time zone) from the session before. A session belongs to the day it starts, so one that
+// runs past midnight is never split.
+export function boundaries(bars, sessionOf, sessions) {
+  const out = [];
+  for (let i = 1; i < bars.length; i++) {
+    const s = sessionOf[bars[i].a], p = sessionOf[bars[i - 1].b];
+    if (s !== p) out.push({ i, day: dayOf(sessions[s].t0) !== dayOf(sessions[p].t0), t: sessions[s].t0 });
+  }
+  return out;
+}
+const dayOf = t => new Date(t).toDateString();
+
+// A day label that fits in the given width: "Tue 9 Dec", else "9 Dec", else "9", else none (estimated at 10px type).
+export function dayLabel(t, room) {
+  const d = new Date(t);
+  const long = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  const short = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  return [long, short, String(d.getDate())].find(s => s.length * 6 <= room) || '';
 }
 
 // Bar x positions and widths for the chosen axis.
@@ -62,37 +85,47 @@ export function renderTimeline(host, A, state, handlers) {
   const maxDel = Math.max(1, ...bars.map(b => b.del));
   const hUp = v => (v > 0 ? Math.max(2, Math.sqrt(v / maxIns) * UP) : 0);
   const hDown = v => (v > 0 ? Math.max(2, Math.sqrt(v / maxDel) * DOWN) : 0);
-  const root = svg('svg', { width: L.width, height: H, viewBox: `0 0 ${L.width} ${H}`, class: 'tl-svg', role: 'img', 'aria-label': `Timeline of ${bars.length} steps` });
+  const B = boundaries(bars, A.sessionOf, A.sessions);
+  const days = B.filter(b => b.day);
+  const root = svg('svg', { width: L.width, height: H + BAND, viewBox: `0 0 ${L.width} ${H + BAND}`, class: 'tl-svg', role: 'img', 'aria-label': `Timeline of ${bars.length} steps${days.length ? ` over ${days.length + 1} days` : ''}` });
   root.append(patterns());
-  root.append(svg('line', { x1: 0, x2: L.width, y1: AXIS, y2: AXIS, class: 'tl-axis' }));
+  // The bars and everything that goes with them sit below the strip of day labels.
+  const plot = svg('g', { transform: `translate(0 ${BAND})` });
+  plot.append(svg('line', { x1: 0, x2: L.width, y1: AXIS, y2: AXIS, class: 'tl-axis' }));
 
   // Range selection and the current step.
   if (state.rangeFrom != null && state.rangeFrom !== state.cur) {
     const a = Math.min(state.rangeFrom, state.cur), b = Math.max(state.rangeFrom, state.cur);
-    root.append(svg('rect', { x: L.xs[a] - 1, y: TOP - 4, width: L.xs[b] + L.ws[b] - L.xs[a] + 2, height: H - TOP, class: 'tl-range' }));
+    plot.append(svg('rect', { x: L.xs[a] - 1, y: TOP - 4, width: L.xs[b] + L.ws[b] - L.xs[a] + 2, height: H - TOP, class: 'tl-range' }));
   }
-  if (bars[state.cur]) root.append(svg('rect', { x: L.xs[state.cur] - 2, y: TOP - 6, width: L.ws[state.cur] + 4, height: H - TOP + 4, class: 'tl-cur' }));
+  if (bars[state.cur]) plot.append(svg('rect', { x: L.xs[state.cur] - 2, y: TOP - 6, width: L.ws[state.cur] + 4, height: H - TOP + 4, class: 'tl-cur' }));
 
   // Find: a column behind each step where a matching passage appeared, a stronger one for the passage Find is on. At
   // least 5px wide, so it shows behind the thinnest bars.
   if (state.found) for (const i of state.found.bars) {
     if (!bars[i]) continue;
     const w = Math.max(5, L.ws[i]), x = L.xs[i] + L.ws[i] / 2 - w / 2;
-    root.append(svg('rect', { x, y: TOP - 6, width: w, height: H - TOP + 4, class: 'tl-found' + (i === state.found.cur ? ' cur' : '') }));
+    plot.append(svg('rect', { x, y: TOP - 6, width: w, height: H - TOP + 4, class: 'tl-found' + (i === state.found.cur ? ' cur' : '') }));
   }
 
-  // Session boundaries (step axis) and collapsed breaks (clock axis).
-  const E = A.entries;
-  for (let i = 1; i < bars.length; i++) {
-    if (A.sessionOf[bars[i].a] !== A.sessionOf[bars[i - 1].b] && state.axis !== 'clock') {
-      const x = L.xs[i] - 1;
-      root.append(svg('line', { x1: x, x2: x, y1: TOP, y2: H - 4, class: 'tl-session' }));
-    }
-  }
+  // New sessions as dashed lines (step axis only: the clock axis shows the gaps themselves) and collapsed breaks (clock
+  // axis); a line sits midway between the two bars it separates.
+  const mid = i => (L.xs[i - 1] + L.ws[i - 1] + L.xs[i]) / 2;
+  if (state.axis !== 'clock') for (const b of B) if (!b.day) plot.append(svg('line', { x1: mid(b.i), x2: mid(b.i), y1: TOP, y2: H - 4, class: 'tl-session' }));
   for (const br of L.breaks) {
-    root.append(svg('line', { x1: br.x - 3, x2: br.x + 3, y1: AXIS - 6, y2: AXIS + 6, class: 'tl-break' }));
-    root.append(svg('line', { x1: br.x + 1, x2: br.x + 7, y1: AXIS - 6, y2: AXIS + 6, class: 'tl-break' }));
+    plot.append(svg('line', { x1: br.x - 5, x2: br.x + 1, y1: AXIS - 6, y2: AXIS + 6, class: 'tl-break' }));
+    plot.append(svg('line', { x1: br.x - 1, x2: br.x + 5, y1: AXIS - 6, y2: AXIS + 6, class: 'tl-break' }));
   }
+  // New days, on both axes: a solid line from the top of the strip, with the date beside it when there is room before
+  // the next one. The first visible day is dated at the left edge.
+  const marks = [{ x: 0, t: bars.length ? A.sessions[A.sessionOf[bars[0].a]].t0 : null }, ...days.map(b => ({ x: mid(b.i), t: b.t }))];
+  marks.forEach((m, k) => {
+    if (m.t == null) return;
+    if (k) plot.append(svg('line', { x1: m.x, x2: m.x, y1: 2 - BAND, y2: H - 4, class: 'tl-day' }));   // from the top of the strip
+    const x = m.x + (k ? 4 : 5), next = k + 1 < marks.length ? marks[k + 1].x : L.width;
+    const label = dayLabel(m.t, next - x - 6);
+    if (label) root.append(svg('text', { x, y: BAND - 3, class: 'tl-day-label' }, svg('title', {}, fmtDate(m.t)), label));
+  });
 
   const writer = A.writer, teacher = A.teacher;
   bars.forEach((b, i) => {
@@ -122,8 +155,9 @@ export function renderTimeline(host, A, state, handlers) {
     g.append(svg('rect', { x: x - 1, y: 0, width: w + 2, height: H, fill: 'transparent' }));
     const kinds = STACK.filter(k => b.ins[k]).map(k => `${fmtInt(b.ins[k])} ${KIND_STYLE[k].name}`).join(', ');
     g.append(svg('title', {}, `${fmtDateTime(b.t0)}${b.t1 - b.t0 > 1000 ? ' – ' + fmtDuration(b.t1 - b.t0) : ''}\n${b.b - b.a + 1} entr${b.b === b.a ? 'y' : 'ies'}${kinds ? '\nInserted: ' + kinds : ''}${b.del ? '\nDeleted: ' + fmtInt(b.del) : ''}${b.bulk ? '\nBulk insertion' : ''}`));
-    root.append(g);
+    plot.append(g);
   });
+  root.append(plot);
 
   // Click a bar to go there (Shift: select a range); drag across bars to zoom into them.
   let down = null;

@@ -74,7 +74,8 @@ document (Escape closes it; **Pop out** opens it in its own tab for a second scr
   and texture say what kind (typed, chunk, bulk insertion, baseline text, Gemini-like, suggestion, restored version,
   deletion). A ▼ marks a bulk insertion. It opens at the finest zoom that fits about 300 bars: sessions, minutes, bursts
   or single entries. **+** zooms in around the current step and **−** steps back out (or drag across bars to zoom into
-  them); **By clock** spaces bars by real time with long gaps collapsed.
+  them); **By clock** spaces bars by real time with long gaps collapsed. A dashed line marks a new session; a solid,
+  dated line marks a new day (a session counts on the day it starts).
 - **The document** at the chosen step, in four views: **1 Before and after** (what the step added, highlighted; what it
   removed, struck through, in place), **2 Age** (older text faint, newer strong, measured in writing time up to the step shown, so days between sessions
   do not flatten it; hover for the time), **3 Origin** (bulk
