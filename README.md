@@ -130,10 +130,10 @@ Thresholds (150 characters and 20 words, a 5-minute session break, a 2-second bu
 
 ### Exporting a record
 
-**Export record** saves one HTML file for a conversation with the student or a referral: the summary, the timeline,
-each bulk insertion quoted with the text around it, the statistics, the indicators with their definitions, the whole
-final text coloured by origin, your notes, and a closing statement of what the record does and does not show. Open it
-in any browser and print it to make a PDF. With "Include the history itself" ticked (the default), a colleague can
+**Export record** saves one HTML file for a conversation with the student or a referral: the summary, the timeline
+(with its dashed session lines and dated day lines), each bulk insertion quoted with the text around it, the
+statistics, the indicators with their definitions, the whole final text coloured by origin, your notes, and a closing
+statement of what the record does and does not show. Open it in any browser and print it to make a PDF. With "Include the history itself" ticked (the default), a colleague can
 open the file on the web page and get the full interactive view. The record contains the student's text: where you
 keep it is your and the school's call.
 

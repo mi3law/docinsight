@@ -3,7 +3,7 @@
 // the case in the web app. Pure string building: no DOM, no network, no scripts in the output.
 
 import { textAt } from './replay.js';
-import { KIND, ORIGIN_NAMES, groupSteps, stepBars, pickLevel, LEVELS, MAX_BARS } from './analyse.js';
+import { KIND, ORIGIN_NAMES, groupSteps, stepBars, pickLevel, LEVELS, MAX_BARS, sessionBoundaries, dayLabel } from './analyse.js';
 import { definitions, CAUSES } from './definitions.js';
 import { slimSlidesRaw } from './slides.js';
 
@@ -17,6 +17,7 @@ export const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '
 const int = x => (Number.isFinite(x) ? Math.round(x).toLocaleString('en') : '—');
 const pct = x => (Number.isFinite(x) ? (Math.round(x * 1000) / 10).toLocaleString('en') + '%' : '—');
 const when = t => (t == null ? '—' : new Date(t).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }));
+const day = t => new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 const clock = t => (t == null ? '—' : new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }));
 const MAX_QUOTED = 100;
 const dur = ms => { const m = Math.round(ms / 60000); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min'; };
@@ -69,14 +70,29 @@ function timelineSvg(A) {
   for (const L of LEVELS) levels[L] = groupSteps(A.entries, L, 0, n - 1, A.settings);
   const level = pickLevel(levels);
   const bars = stepBars(A, levels[level], 0);
-  const W = 960, H = 170, AX = 118, UP = 100, DN = 44;
-  const bw = Math.max(2, Math.floor((W - 8) / Math.max(1, bars.length)));
+  const W = 960, H = 170, AX = 118, UP = 100, DN = 44, BAND = 14;   // BAND: the strip above the bars for day labels
+  const bw = Math.max(2, Math.floor((W - 8) / Math.max(1, bars.length))), gap = bw >= 6 ? 1 : 0, VW = Math.max(W, bars.length * bw + 8);
   const maxI = Math.max(1, ...bars.map(b => b.insTotal)), maxD = Math.max(1, ...bars.map(b => b.del));
   const order = [3, 0, 10, 1, 6, 5, 4, 2];
-  let out = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.max(W, bars.length * bw + 8)} ${H}" role="img" aria-label="Timeline of the ${esc(A.meta.noun || 'document')}'s history"><defs><pattern id="h" width="6" height="6" patternUnits="userSpaceOnUse"><line x1="0" y1="6" x2="6" y2="0" stroke="#fff" stroke-width="1.3" stroke-opacity=".75"/></pattern></defs>`;
-  out += `<line x1="0" x2="${W}" y1="${AX}" y2="${AX}" stroke="#8a93a6" stroke-width="1"/>`;
+  // New sessions (dashed) and new days (solid, dated), as on the timeline by step; a line sits midway between two bars.
+  const B = sessionBoundaries(bars, A.sessionOf, A.sessions), days = B.filter(b => b.day);
+  const mid = i => 4 + i * bw - gap / 2;
+  let out = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${VW} ${H + BAND}" role="img" aria-label="Timeline of the ${esc(A.meta.noun || 'document')}'s history${days.length ? ` over ${days.length + 1} days` : ''}"><defs><pattern id="h" width="6" height="6" patternUnits="userSpaceOnUse"><line x1="0" y1="6" x2="6" y2="0" stroke="#fff" stroke-width="1.3" stroke-opacity=".75"/></pattern></defs>`;
+  const marks = [{ x: 0, t: A.sessions[A.sessionOf[bars[0].a]].t0 }, ...days.map(b => ({ x: mid(b.i), t: b.t }))];
+  out += '<g font-family="system-ui, sans-serif" font-size="10" font-weight="600" fill="#5b6478">';
+  marks.forEach((m, k) => {
+    const x = m.x + (k ? 4 : 5), next = k + 1 < marks.length ? marks[k + 1].x : VW;
+    const label = dayLabel(m.t, next - x - 6);
+    if (label) out += `<text x="${x.toFixed(1)}" y="${BAND - 3}"><title>${esc(day(m.t))}</title>${esc(label)}</text>`;
+  });
+  out += `</g><g transform="translate(0 ${BAND})"><line x1="0" x2="${W}" y1="${AX}" y2="${AX}" stroke="#8a93a6" stroke-width="1"/>`;
+  for (const b of B) {
+    const x = mid(b.i).toFixed(1);
+    out += b.day ? `<line x1="${x}" x2="${x}" y1="${2 - BAND}" y2="${H - 4}" stroke="#5b6478" stroke-width="1.5"/>`
+      : `<line x1="${x}" x2="${x}" y1="16" y2="${H - 4}" stroke="#b3bac8" stroke-dasharray="3 3"/>`;
+  }
   bars.forEach((b, i) => {
-    const x = 4 + i * bw, w = Math.max(1, bw - (bw >= 6 ? 1 : 0));
+    const x = 4 + i * bw, w = Math.max(1, bw - gap);
     let y = AX;
     const total = b.insTotal ? Math.max(2, Math.sqrt(b.insTotal / maxI) * UP) : 0;
     for (const k of order) {
@@ -89,9 +105,12 @@ function timelineSvg(A) {
     if (b.del) out += `<rect x="${x}" y="${AX + 1}" width="${w}" height="${Math.max(2, Math.sqrt(b.del / maxD) * DN).toFixed(1)}" fill="${KIND_COLORS[7]}"/>`;
     if (b.bulk) out += `<path d="M${x + w / 2 - 5},2 h10 l-5,8 z" fill="#b86e00"/>`;
   });
-  out += '</svg>';
+  out += '</g></svg>';
+  const lineKey = (line, label) => `<span class="key"><svg width="6" height="10" aria-hidden="true" style="vertical-align:middle;margin-right:3px"><line x1="3" x2="3" y1="0" y2="10" ${line}/></svg>${esc(label)}</span>`;
   const legend = [[0, 'typed'], [10, 'dictated'], [1, 'chunk'], [2, 'bulk insertion (hatched, ▼)'], [3, 'baseline text'], [4, 'Gemini-like'], [6, 'restored'], [7, 'deleted (below the line)']]
-    .map(([k, l]) => `<span class="key"><i style="background:${KIND_COLORS[k]}"></i>${esc(l)}</span>`).join(' ');
+    .map(([k, l]) => `<span class="key"><i style="background:${KIND_COLORS[k]}"></i>${esc(l)}</span>`).join(' ')
+    + (B.length > days.length ? ' ' + lineKey('stroke="#b3bac8" stroke-dasharray="3 3"', 'new session') : '')
+    + (days.length ? ' ' + lineKey('stroke="#5b6478" stroke-width="1.5"', 'new day (a session counts on the day it starts)') : '');
   return `<figure>${out}<figcaption>${bars.length} steps (${esc(level)} level, at most ${MAX_BARS}); bar height grows with the square root of the characters inserted. ${legend}</figcaption></figure>`;
 }
 
@@ -183,7 +202,7 @@ blockquote{margin:8px 0;padding:8px 12px;background:#f7f8fb;border-left:4px soli
 .ins{background:#ffe3a3;outline:1px solid #e0a100}.ctx{color:#5b6478}
 .final{white-space:pre-wrap;font-size:14px;border:1px solid #e3e6ee;padding:10px;border-radius:4px}
 mark{color:inherit}.o7{background:#fddccb;text-decoration:underline dashed #c2410c}.o1{background:#cfeee2}.o2{background:#ffe3a3;text-decoration:underline dotted #b86e00}.o3{background:#e3e6ec;font-style:italic}.o4{background:#ddd8fa;text-decoration:underline wavy #6250d6}.o5{background:#cfe8cf}.o6{background:#fbdbe7}
-figure{margin:8px 0}figure svg{width:100%;height:auto;border:1px solid #e3e6ee}figcaption{font-size:12px;color:#5b6478}.key{white-space:nowrap;margin-right:8px}.key i{display:inline-block;width:10px;height:10px;margin-right:3px;vertical-align:middle}
+figure{margin:8px 0}figure>svg{width:100%;height:auto;border:1px solid #e3e6ee}figcaption{font-size:12px;color:#5b6478}.key{white-space:nowrap;margin-right:8px}.key i{display:inline-block;width:10px;height:10px;margin-right:3px;vertical-align:middle}
 .notes{white-space:pre-wrap;border:1px solid #d9deea;padding:10px;min-height:2em}.closing{background:#f3f5fa;padding:12px 16px;border-radius:4px}
 @media print{body{margin:0;max-width:none}h2{break-after:avoid}blockquote,tr,figure{break-inside:avoid}}`;
 

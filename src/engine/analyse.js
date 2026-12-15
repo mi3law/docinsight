@@ -494,6 +494,28 @@ export function stepBars(A, ends, from) {
   return bars;
 }
 
+// Where a new session starts between consecutive bars, for the dashed and solid lines on the timeline and in the record:
+// [{ i, day, t }], one for each bar i whose first entry is in a different session from the bar before; t is that
+// session's start, and day is true when it starts on a different calendar day (in this computer's time zone) from the
+// session before. A session belongs to the day it starts, so one that runs past midnight is never split.
+export function sessionBoundaries(bars, sessionOf, sessions) {
+  const out = [];
+  for (let i = 1; i < bars.length; i++) {
+    const s = sessionOf[bars[i].a], p = sessionOf[bars[i - 1].b];
+    if (s !== p) out.push({ i, day: dayOf(sessions[s].t0) !== dayOf(sessions[p].t0), t: sessions[s].t0 });
+  }
+  return out;
+}
+const dayOf = t => new Date(t).toDateString();
+
+// A day label that fits in the given width: "Tue 9 Dec", else "9 Dec", else "9", else none (estimated at 10px type).
+export function dayLabel(t, room) {
+  const d = new Date(t);
+  const long = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  const short = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  return [long, short, String(d.getDate())].find(s => s.length * 6 <= room) || '';
+}
+
 function dataWarnings({ raw, r, users, writer, teacher, tabs, stats, coarse, n, restores, granularity, deck }) {
   const w = [];
   const noun = deck ? 'presentation' : 'document';

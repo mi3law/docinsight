@@ -3,6 +3,7 @@
 // A dashed line marks a new session (by step); a solid line, dated in the strip above the bars, marks a new day.
 
 import { svg, KIND_STYLE, fmtDateTime, fmtDate, fmtInt, fmtDuration } from './dom.js';
+import { sessionBoundaries, dayLabel } from '../engine/analyse.js';
 
 const H = 178, AXIS = 122, UP = 100, DOWN = 44, TOP = 16, BAND = 14;   // BAND: the strip above the plot for day labels
 const KIND_DELETE = 7, KIND_STYLE_ONLY = 8;
@@ -19,28 +20,6 @@ function patterns() {
   p('di-hline', [line({ x1: 0, y1: 3, x2: 6, y2: 3 })]);
   p('di-bslash', [line({ x1: 0, y1: 0, x2: 6, y2: 6 })]);
   return defs;
-}
-
-// Where a new session starts between consecutive bars: [{ i, day, t }], one for each bar i whose first entry is in a
-// different session from the bar before; t is that session's start, and day is true when it starts on a different
-// calendar day (in the viewer's time zone) from the session before. A session belongs to the day it starts, so one that
-// runs past midnight is never split.
-export function boundaries(bars, sessionOf, sessions) {
-  const out = [];
-  for (let i = 1; i < bars.length; i++) {
-    const s = sessionOf[bars[i].a], p = sessionOf[bars[i - 1].b];
-    if (s !== p) out.push({ i, day: dayOf(sessions[s].t0) !== dayOf(sessions[p].t0), t: sessions[s].t0 });
-  }
-  return out;
-}
-const dayOf = t => new Date(t).toDateString();
-
-// A day label that fits in the given width: "Tue 9 Dec", else "9 Dec", else "9", else none (estimated at 10px type).
-export function dayLabel(t, room) {
-  const d = new Date(t);
-  const long = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
-  const short = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-  return [long, short, String(d.getDate())].find(s => s.length * 6 <= room) || '';
 }
 
 // Bar x positions and widths for the chosen axis.
@@ -85,7 +64,7 @@ export function renderTimeline(host, A, state, handlers) {
   const maxDel = Math.max(1, ...bars.map(b => b.del));
   const hUp = v => (v > 0 ? Math.max(2, Math.sqrt(v / maxIns) * UP) : 0);
   const hDown = v => (v > 0 ? Math.max(2, Math.sqrt(v / maxDel) * DOWN) : 0);
-  const B = boundaries(bars, A.sessionOf, A.sessions);
+  const B = sessionBoundaries(bars, A.sessionOf, A.sessions);
   const days = B.filter(b => b.day);
   const root = svg('svg', { width: L.width, height: H + BAND, viewBox: `0 0 ${L.width} ${H + BAND}`, class: 'tl-svg', role: 'img', 'aria-label': `Timeline of ${bars.length} steps${days.length ? ` over ${days.length + 1} days` : ''}` });
   root.append(patterns());

@@ -2,7 +2,7 @@
 // Times are built in the local time zone, as the timeline reads them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boundaries, dayLabel } from '../src/ui/timeline.js';
+import { sessionBoundaries as boundaries, dayLabel } from '../src/engine/analyse.js';
 
 const at = (d, h, m = 0) => new Date(2026, 11, d, h, m).getTime();   // December 2026
 

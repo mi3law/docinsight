@@ -49,3 +49,29 @@ test('slimRaw drops style values but keeps what the engine reads', () => {
   const s = slimRaw(raw);
   assert.deepEqual(s.changelog[0][0], { ty: 'mlti', mts: [{ ty: 'is', ibi: 1, s: 'hi' }, { ty: 'as', st: 'ignore_spellcheck', si: 1, ei: 2 }] });
 });
+
+// The record's timeline picture: the same dashed session lines and solid, dated day lines as the timeline by step.
+test('the record timeline marks new sessions and new days, with dates', () => {
+  const at = (d, h) => new Date(2026, 11, d, h).getTime();   // local time, as the record shows it; 7 December 2026 is a Monday
+  const typing = { per: 1, gapMs: 300, fixed: true };
+  const g = new DocGen({ start: at(7, 10) }).type('Monday morning words. ', typing);
+  g.wait(at(7, 15) - g.t).type('Monday afternoon. ', typing);
+  g.wait(at(8, 12) - g.t).type('Tuesday. ', typing);
+  g.wait(at(10, 12) - g.t).type('Thursday.', typing);
+  const raw = g.build();
+  const html = buildRecordHtml(analyse(raw, {}, {}), { raw, context: { title: 'T' }, includeData: false });
+  const svg = html.match(/<svg[^>]*aria-label="Timeline[\s\S]*?<\/svg>/)[0];
+  assert.match(svg, /over 3 days/);
+  assert.equal((svg.match(/stroke-dasharray="3 3"/g) || []).length, 1, 'one new session on Monday afternoon');
+  assert.equal((svg.match(/stroke="#5b6478"/g) || []).length, 2, 'new days on Tuesday and Thursday');
+  assert.deepEqual([...svg.matchAll(/<\/title>([^<]*)<\/text>/g)].map(m => m[1]), ['Mon 7 Dec', 'Tue 8 Dec', 'Thu 10 Dec']);
+  assert.ok(html.includes('new session</span>') && html.includes('new day (a session counts on the day it starts)</span>'));
+
+  // One sitting: no lines and no keys for them, only the date.
+  const one = sample();
+  const html1 = buildRecordHtml(analyse(one, {}, {}), { raw: one, context: { title: 'T' }, includeData: false });
+  const svg1 = html1.match(/<svg[^>]*aria-label="Timeline[\s\S]*?<\/svg>/)[0];
+  assert.ok(!/stroke-dasharray|stroke="#5b6478"/.test(svg1) && !/over \d+ days/.test(svg1));
+  assert.equal([...svg1.matchAll(/<text /g)].length, 1);
+  assert.ok(!html1.includes('new session</span>') && !html1.includes('new day (a session'));
+});
