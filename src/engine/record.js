@@ -10,13 +10,15 @@ import { slimSlidesRaw } from './slides.js';
 export const RECORD_FORMAT = 'docinsight-record';
 export const RECORD_VERSION = 1;
 
-const ORIGIN_COLORS = ['', '#cfeee2', '#ffe3a3', '#e3e6ec', '#ddd8fa', '#cfe8cf', '#fbdbe7'];
-const KIND_COLORS = ['#2a78d6', '#1baf7a', '#eda100', '#9aa1ad', '#6250d6', '#008300', '#e87ba4', '#e34948', '#b9bfcc'];
+const ORIGIN_COLORS = ['', '#cfeee2', '#ffe3a3', '#e3e6ec', '#ddd8fa', '#cfe8cf', '#fbdbe7', '#fddccb'];
+const KIND_COLORS = ['#2a78d6', '#1baf7a', '#eda100', '#9aa1ad', '#6250d6', '#008300', '#e87ba4', '#e34948', '#b9bfcc', '#b9bfcc', '#f47230'];
 
 export const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const int = x => (Number.isFinite(x) ? Math.round(x).toLocaleString('en') : '—');
 const pct = x => (Number.isFinite(x) ? (Math.round(x * 1000) / 10).toLocaleString('en') + '%' : '—');
 const when = t => (t == null ? '—' : new Date(t).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }));
+const clock = t => (t == null ? '—' : new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }));
+const MAX_QUOTED = 100;
 const dur = ms => { const m = Math.round(ms / 60000); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min'; };
 
 // Docs' structure characters as readable text.
@@ -70,7 +72,7 @@ function timelineSvg(A) {
   const W = 960, H = 170, AX = 118, UP = 100, DN = 44;
   const bw = Math.max(2, Math.floor((W - 8) / Math.max(1, bars.length)));
   const maxI = Math.max(1, ...bars.map(b => b.insTotal)), maxD = Math.max(1, ...bars.map(b => b.del));
-  const order = [3, 0, 1, 6, 5, 4, 2];
+  const order = [3, 0, 10, 1, 6, 5, 4, 2];
   let out = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.max(W, bars.length * bw + 8)} ${H}" role="img" aria-label="Timeline of the ${esc(A.meta.noun || 'document')}'s history"><defs><pattern id="h" width="6" height="6" patternUnits="userSpaceOnUse"><line x1="0" y1="6" x2="6" y2="0" stroke="#fff" stroke-width="1.3" stroke-opacity=".75"/></pattern></defs>`;
   out += `<line x1="0" x2="${W}" y1="${AX}" y2="${AX}" stroke="#8a93a6" stroke-width="1"/>`;
   bars.forEach((b, i) => {
@@ -88,19 +90,28 @@ function timelineSvg(A) {
     if (b.bulk) out += `<path d="M${x + w / 2 - 5},2 h10 l-5,8 z" fill="#b86e00"/>`;
   });
   out += '</svg>';
-  const legend = [[0, 'typed'], [1, 'chunk'], [2, 'bulk insertion (hatched, ▼)'], [3, 'baseline text'], [4, 'Gemini-like'], [6, 'restored'], [7, 'deleted (below the line)']]
+  const legend = [[0, 'typed'], [10, 'dictated'], [1, 'chunk'], [2, 'bulk insertion (hatched, ▼)'], [3, 'baseline text'], [4, 'Gemini-like'], [6, 'restored'], [7, 'deleted (below the line)']]
     .map(([k, l]) => `<span class="key"><i style="background:${KIND_COLORS[k]}"></i>${esc(l)}</span>`).join(' ');
   return `<figure>${out}<figcaption>${bars.length} steps (${esc(level)} level, at most ${MAX_BARS}); bar height grows with the square root of the characters inserted. ${legend}</figcaption></figure>`;
 }
 
-// The passage an entry inserted, with the text around it as it stood right after that entry.
+// The passage an entry inserted, with the text around it as it stood right after that entry. The highlight is the
+// characters that entry wrote and left there (by identity), not a count from where it started: a voice-typing entry
+// writes a phrase several times over and keeps only the last version.
 function passage(A, entry, chars = 220) {
   const tabIx = Math.max(0, A.entries.tab[entry]);
   const tab = A.tabs[tabIx] || A.tabs[0];
-  const text = textAt(A.chars, tab.seq, entry);
-  const pos = Math.max(0, A.entries.pos[entry]);
-  const len = A.entries.insAll[entry];
-  return { before: text.slice(Math.max(0, pos - chars), pos), inserted: text.slice(pos, pos + len), after: text.slice(pos + len, pos + len + chars), tab: tab.title || (A.tabs.length > 1 ? 'Tab ' + (A.tabs.indexOf(tab) + 1) : '') };
+  const C = A.chars, codes = [];
+  let a = -1, b = -1;
+  for (const id of tab.seq) {
+    if (!(C.ins[id] <= entry && C.del[id] > entry)) continue;
+    if (C.ins[id] === entry) { if (a < 0) a = codes.length; b = codes.length + 1; }
+    codes.push(C.code[id]);
+  }
+  let text = '';
+  for (let i = 0; i < codes.length; i += 8192) text += String.fromCharCode.apply(null, codes.slice(i, i + 8192));
+  if (a < 0) a = b = Math.min(text.length, Math.max(0, A.entries.pos[entry]));
+  return { before: text.slice(Math.max(0, a - chars), a), inserted: text.slice(a, b), after: text.slice(b, b + chars), tab: tab.title || (A.tabs.length > 1 ? 'Tab ' + (A.tabs.indexOf(tab) + 1) : '') };
 }
 
 function finalTextHtml(A) {
@@ -171,7 +182,7 @@ table{border-collapse:collapse;width:100%;font-size:14px}td,th{border-bottom:1px
 blockquote{margin:8px 0;padding:8px 12px;background:#f7f8fb;border-left:4px solid #9aa1ad;white-space:pre-wrap;font-size:14px}
 .ins{background:#ffe3a3;outline:1px solid #e0a100}.ctx{color:#5b6478}
 .final{white-space:pre-wrap;font-size:14px;border:1px solid #e3e6ee;padding:10px;border-radius:4px}
-mark{color:inherit}.o1{background:#cfeee2}.o2{background:#ffe3a3;text-decoration:underline dotted #b86e00}.o3{background:#e3e6ec;font-style:italic}.o4{background:#ddd8fa;text-decoration:underline wavy #6250d6}.o5{background:#cfe8cf}.o6{background:#fbdbe7}
+mark{color:inherit}.o7{background:#fddccb;text-decoration:underline dashed #c2410c}.o1{background:#cfeee2}.o2{background:#ffe3a3;text-decoration:underline dotted #b86e00}.o3{background:#e3e6ec;font-style:italic}.o4{background:#ddd8fa;text-decoration:underline wavy #6250d6}.o5{background:#cfe8cf}.o6{background:#fbdbe7}
 figure{margin:8px 0}figure svg{width:100%;height:auto;border:1px solid #e3e6ee}figcaption{font-size:12px;color:#5b6478}.key{white-space:nowrap;margin-right:8px}.key i{display:inline-block;width:10px;height:10px;margin-right:3px;vertical-align:middle}
 .notes{white-space:pre-wrap;border:1px solid #d9deea;padding:10px;min-height:2em}.closing{background:#f3f5fa;padding:12px 16px;border-radius:4px}
 @media print{body{margin:0;max-width:none}h2{break-after:avoid}blockquote,tr,figure{break-inside:avoid}}`;
@@ -199,6 +210,19 @@ figure{margin:8px 0}figure svg{width:100%;height:auto;border:1px solid #e3e6ee}f
   } else h += `<p>No single edit inserted ${A.settings.bulkChars} or more characters.</p>`;
   if (A.chunks.length) h += `<p>${A.chunks.length} chunk${A.chunks.length === 1 ? '' : 's'} of ${A.settings.chunkChars} to ${A.settings.bulkChars - 1} characters were also recorded; they are listed in DocInsight, not flagged.</p>`;
 
+  const dictated = (A.dictation || []).filter(d => d.author === A.writer);
+  if (dictated.length) {
+    h += `<h2>Dictated passages</h2><p>Streaming voice typing writes each phrase into the ${noun} and rewrites it, longer or corrected, as the recogniser refines its guess; each passage below is one such phrase, quoted in its last version. It was spoken, not typed or pasted. The log does not show whether the words were composed aloud or read from somewhere.</p>`;
+    h += `<table><tr><th>#</th><th>From</th><th>To</th><th>Words</th><th>Versions</th><th>Still in the final text</th></tr>` + dictated.map((d, i) =>
+      `<tr><td>${i + 1}</td><td>${esc(when(d.t0))}</td><td>${esc(clock(d.t1))}</td><td>${int(d.words)}</td><td>${int(d.versions)}</td><td>${pct(d.shareOfFinal)} of the final text</td></tr>`).join('') + '</table>';
+    dictated.slice(0, MAX_QUOTED).forEach((d, i) => {
+      const p = passage(A, d.entry);
+      h += `<h3>Dictated ${i + 1}. ${esc(when(d.t0))}, ${int(d.words)} words, ${int(d.versions)} versions${p.tab ? (A.deck ? ' (' + esc(p.tab) + ')' : ' (tab: ' + esc(p.tab) + ')') : ''}</h3>`;
+      h += `<blockquote><span class="ctx">${p.before ? '…' + esc(readable(p.before)) : ''}</span><span class="ins">${esc(readable(p.inserted))}</span><span class="ctx">${p.after ? esc(readable(p.after)) + '…' : ''}</span></blockquote>`;
+    });
+    if (dictated.length > MAX_QUOTED) h += `<p class="meta">The first ${MAX_QUOTED} are quoted; DocInsight lists them all.</p>`;
+  }
+
   const F = (A.indicators.find(x => x.id === 'placeholders') || {}).findings || [];
   if (F.length) {
     h += `<h2>Placeholders and Markdown marks</h2><p>Fill-in placeholders (such as [Your Name]) and Markdown typed out as characters (such as **bold** or ## Heading) found in what each edit inserted, including text deleted later. They are common in text copied from a template or a chat assistant; they say nothing about who wrote the text, and the legitimate causes are listed under Definitions.</p>`;
@@ -212,8 +236,10 @@ figure{margin:8px 0}figure svg{width:100%;height:auto;border:1px solid #e3e6ee}f
     ['Final length', `${int(s.finalWords)} words, ${int(s.finalLength)} characters`],
     ['Characters typed', int(s.typed + s.chunked)],
     ['Characters in bulk insertions', int(s.pasted + s.gemini)],
+    ...(s.dictationPassages ? [['Characters dictated', int(s.dictated)]] : []),
     ['Characters deleted', int(s.deleted)],
     ['Share of the final text from bulk insertions', pct(s.pasteShare)],
+    ...(s.dictationPassages ? [['Share of the final text from dictation', pct(s.dictatedShare)]] : []),
     ['Baseline text in the final text', pct(s.baselineShare)],
     ['Edit ratio (written ÷ final)', Number.isFinite(s.editRatio) ? s.editRatio.toFixed(2) : '—'],
     ['Fastest sustained typing (one minute)', `${int(s.fastestMinuteWpm)} words per minute`],
@@ -226,7 +252,7 @@ figure{margin:8px 0}figure svg{width:100%;height:auto;border:1px solid #e3e6ee}f
     `<tr><td><strong>${esc(x.title)}</strong>${x.experimental ? '<br><em>experimental</em>' : ''}</td><td>${esc({ flag: 'Flag', look: 'Worth a look', ok: 'Nothing unusual', info: 'Context', insufficient: 'Insufficient data' }[x.status] || x.status)}: ${esc(x.headline)}<br><span class="meta">${x.values.map(v => esc(v.label) + ': ' + esc(v.value)).join(' · ')}</span></td><td>${esc(x.rule)}<br><span class="meta">False positives: ${esc(x.falsePositives)}</span></td></tr>`).join('') + '</table>';
   if (A.changedSettings.length) h += `<p class="warn">Thresholds changed from DocInsight's defaults for this record: ${A.changedSettings.map(c => `${esc(c.label)}: ${esc(c.value)} (default ${esc(c.default)})`).join('; ')}.</p>`;
 
-  h += `<h2>The final text, coloured by origin</h2><p class="meta">${[1, 2, 3, 4, 5, 6].map(o => `<span class="key"><mark class="o${o}">${esc(ORIGIN_NAMES[o])}</mark></span>`).join(' ')} Typed text is unmarked.</p>${finalTextHtml(A)}`;
+  h += `<h2>The final text, coloured by origin</h2><p class="meta">${[7, 1, 2, 3, 4, 5, 6].map(o => `<span class="key"><mark class="o${o}">${esc(ORIGIN_NAMES[o])}</mark></span>`).join(' ')} Typed text is unmarked.</p>${finalTextHtml(A)}`;
 
   h += `<h2>Teacher's notes</h2><div class="notes">${notes ? esc(notes) : '<em>None.</em>'}</div>`;
   h += `<h2>Definitions</h2>` + uniqDefs.map(k => `<h3>${esc(D[k].title)}</h3>` + D[k].body.map(p => `<p>${esc(p)}</p>`).join('')).join('');

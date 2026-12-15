@@ -209,14 +209,14 @@ export function renderMinimap(canvas, A, visibleIds, changed) {
   const n = visibleIds.length;
   if (!n) return;
   const rows = Math.max(1, Math.floor(h / 2));
-  const counts = Array.from({ length: rows }, () => new Array(7).fill(0));
+  const counts = Array.from({ length: rows }, () => new Array(ORIGIN_STYLE.length).fill(0));
   for (let i = 0; i < n; i++) counts[Math.min(rows - 1, Math.floor((i / n) * rows))][A.origin[visibleIds[i]]]++;
   for (let r = 0; r < rows; r++) {
     const c = counts[r];
     const total = c.reduce((a, b) => a + b, 0);
     if (!total) continue;
     let best = 0;
-    for (let o = 1; o < 7; o++) if (c[o] / total >= 0.3 && c[o] > c[best] * 0.5) best = o;
+    for (let o = 1; o < c.length; o++) if (c[o] / total >= 0.3 && c[o] > c[best] * 0.5) best = o;
     g.fillStyle = best === 0 ? '#c8cee0' : ORIGIN_STYLE[best].color;
     g.fillRect(0, r * 2, w, 2);
   }

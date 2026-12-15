@@ -37,8 +37,10 @@ export function summaryPanel(A, open) {
       stat('Final length', `${fmtInt(s.finalWords)} words`, 'word', open, `${fmtInt(s.finalLength)} characters`),
       stat('Characters typed', fmtInt(s.typed + s.chunked), 'chunk', open, s.chunked ? `${fmtInt(s.chunked)} of them in chunks` : ''),
       stat('Characters in bulk insertions', fmtInt(s.pasted + s.gemini), 'bulk', open, s.gemini ? `${fmtInt(s.gemini)} Gemini-like` : ''),
+      s.dictationPassages ? stat('Characters dictated', fmtInt(s.dictated), 'dictation', open, `${fmtInt(s.dictationPassages)} passage${s.dictationPassages === 1 ? '' : 's'}`) : null,
       stat('Characters deleted', fmtInt(s.deleted), null, open),
       stat('Share of the final text from bulk insertions', fmtPct(s.pasteShare), 'pasteShare', open),
+      s.dictationPassages ? stat('Share of the final text from dictation', fmtPct(s.dictatedShare), 'dictation', open) : null,
       stat('Baseline text in the final text', fmtPct(s.baselineShare), 'baseline', open),
       stat('Edit ratio', Number.isFinite(s.editRatio) ? s.editRatio.toFixed(2) : '—', 'editRatio', open),
       stat('Fastest sustained typing', wpm > 0 ? `${fmtInt(wpm)} WPM` : '—', 'speed', open, band),
@@ -66,6 +68,7 @@ function hoursChart(hours) {
 export function bulkPanel(A, jump, open) {
   const items = A.bulk;
   const chunks = A.chunks;
+  const dictated = (A.dictation || []).filter(d => d.author === A.writer);
   return el('section', { class: 'panel', 'aria-labelledby': 'h-bulk' },
     el('h2', { id: 'h-bulk' }, 'Bulk insertions', defLink('bulk', open)),
     items.length ? el('ol', { class: 'bulk-list' }, items.map(b => el('li', {},
@@ -76,6 +79,10 @@ export function bulkPanel(A, jump, open) {
         el('span', { class: 'share' }, `${fmtPct(b.shareOfFinal)} of the final text still from it`),
         el('span', { class: 'first-line' }, '“' + (b.firstLine || '…') + '”'))))) : el('p', { class: 'muted' }, 'No single edit inserted ' + A.settings.bulkChars + ' or more characters.'),
     items.length ? el('details', { class: 'causes' }, el('summary', {}, 'Legitimate causes of a large single insertion'), causesList()) : null,
+    dictated.length ? el('details', { open: items.length === 0 }, el('summary', {}, `${dictated.length} dictated passage${dictated.length === 1 ? '' : 's'} (streaming voice typing), not counted as bulk insertions`), defLink('dictation', open),
+      el('ol', { class: 'bulk-list small dictated' }, dictated.slice(0, 200).map(d => el('li', {}, el('button', { type: 'button', class: 'bulk-item', on: { click: () => jump(d.entry) } },
+        el('span', { class: 'when' }, fmtDateTime(d.t0)), el('span', { class: 'size' }, `${fmtInt(d.words)} words · ${fmtInt(d.versions)} versions`),
+        el('span', { class: 'share' }, `${fmtPct(d.shareOfFinal)} of the final text still from it`), el('span', { class: 'first-line' }, '“' + (d.firstLine || '…') + '”')))))) : null,
     chunks.length ? el('details', {}, el('summary', {}, `${chunks.length} chunk${chunks.length === 1 ? '' : 's'} (${A.settings.chunkChars}–${A.settings.bulkChars - 1} characters), listed, not flagged`), defLink('chunk', open),
       el('ol', { class: 'bulk-list small' }, chunks.slice(0, 200).map(b => el('li', {}, el('button', { type: 'button', class: 'bulk-item', on: { click: () => jump(b.entry) } },
         el('span', { class: 'when' }, fmtDateTime(b.t)), el('span', { class: 'size' }, `${fmtInt(b.chars)} characters`), el('span', { class: 'first-line' }, '“' + b.firstLine + '”')))))) : null,

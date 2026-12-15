@@ -5,7 +5,7 @@ import { svg, KIND_STYLE, fmtDateTime, fmtInt, fmtDuration } from './dom.js';
 
 const H = 178, AXIS = 122, UP = 100, DOWN = 44, TOP = 16;
 const KIND_DELETE = 7, KIND_STYLE_ONLY = 8;
-const STACK = [3, 0, 1, 6, 5, 4, 2];   // baseline, typed, chunk, restored, suggestion, Gemini, bulk (top)
+const STACK = [3, 0, 10, 1, 6, 5, 4, 2];   // baseline, typed, dictated, chunk, restored, suggestion, Gemini, bulk (top)
 
 function patterns() {
   const defs = svg('defs');
@@ -16,6 +16,7 @@ function patterns() {
   p('di-dots', [svg('circle', { cx: 3, cy: 3, r: 1, fill: '#fff', 'fill-opacity': 0.8 })]);
   p('di-vline', [line({ x1: 3, y1: 0, x2: 3, y2: 6 })]);
   p('di-hline', [line({ x1: 0, y1: 3, x2: 6, y2: 3 })]);
+  p('di-bslash', [line({ x1: 0, y1: 0, x2: 6, y2: 6 })]);
   return defs;
 }
 
@@ -144,6 +145,6 @@ export function renderTimeline(host, A, state, handlers) {
 }
 
 export function legend() {
-  const items = [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ k, st: KIND_STYLE[k] }));
+  const items = [0, 10, 1, 2, 3, 4, 5, 6, 7].map(k => ({ k, st: KIND_STYLE[k] }));
   return items;
 }

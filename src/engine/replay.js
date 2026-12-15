@@ -187,6 +187,26 @@ class Model {
 const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : (typeof v === 'string' && /^-?\d+$/.test(v) ? Number(v) : NaN));
 const isWordy = s => /\S/.test(s);
 
+export const wordsOf = s => String(s).toLowerCase().split(/[^\p{L}\p{N}']+/u).filter(Boolean);
+// The share of a's words that come back in b, in order (a greedy match that skips a few changed words, as a speech
+// recogniser revising its guess does). Cheap enough for long phrases.
+export function wordOverlap(a, b) {
+  const A = Array.isArray(a) ? a : wordsOf(a), B = Array.isArray(b) ? b : wordsOf(b);
+  if (!A.length) return 0;
+  let j = 0, hit = 0;
+  for (const w of A) {
+    for (let k = j; k < Math.min(B.length, j + 6); k++) if (B[k] === w) { hit++; j = k + 1; break; }
+  }
+  return hit / A.length;
+}
+// New text that puts back at least two words just deleted there, mostly unchanged and in order, without shrinking much:
+// voice typing replacing its last guess at a phrase. A backspaced typo or an autocorrected word is not one.
+export function isRewrite(oldText, newText) {
+  const A = wordsOf(oldText);
+  if (A.length < 2 || newText.length < oldText.length * 0.6) return false;
+  return wordOverlap(A, wordsOf(newText)) >= 0.6;
+}
+
 // The first [1, "title"] pair in a tab op's data.
 function findTitle(x, depth = 0) {
   if (!Array.isArray(x) || depth > 3) return '';
@@ -235,6 +255,10 @@ export function replay(raw, settings) {
     adj: new Uint8Array(n).fill(2), back: new Uint8Array(n), delOps: new Int32Array(n), delayed: new Int32Array(n),
     slip: new Uint8Array(n), styleOps: new Int32Array(n), flags: new Int32Array(n), bnd: new Uint8Array(n), ch: new Uint16Array(n),
     opCount: new Int32Array(n),
+    // keep: new characters this entry wrote that were still there when it ended. selfDel: characters it wrote and deleted
+    // itself (a voice-typing entry writes a phrase several times over). rewrites: insertions in it that put back a longer
+    // or corrected version of words it had just deleted at that spot. firstIns: the length of its first insertion.
+    keep: new Int32Array(n), selfDel: new Int32Array(n), rewrites: new Uint16Array(n), firstIns: new Int32Array(n),
   };
   const newText = new Map();   // entry -> its newly written text, for entries big enough to list
   const styleTypes = new Map();
@@ -293,7 +317,7 @@ export function replay(raw, settings) {
     if (spell) E.flags[i] |= EF.SPELL;
 
     const entryDels = [];      // this entry's deletions, for "same text deleted and inserted" (suggestion accept, rewrite)
-    let first = true, newStr = '', transferred = 0;
+    let first = true, newStr = '', transferred = 0, lastIs = null;
     const uKey = tab => tab + '|' + E.uid[i];
 
     for (const { op, tab } of ops) {
@@ -348,6 +372,13 @@ export function replay(raw, settings) {
             }
           }
         }
+        // A rewrite: what this entry just deleted at this spot, put back longer or corrected (voice typing refining a phrase).
+        if (!srcIds) {
+          const d = entryDels.length ? entryDels[entryDels.length - 1] : null;
+          if (d && d.tab === tab && d.pos === v && isRewrite(d.text, s)) E.rewrites[i]++;
+        }
+        if (!E.firstIns[i]) E.firstIns[i] = s.length;
+        lastIs = { tab, pos: v, s };
         const ids = M.newChars(s, i, srcIds, ty === 'iss' ? CF.SUGG : 0, copy);
         T.insertIds(v, ids);
         if (ty === 'iss') E.flags[i] |= EF.SUGGEST;
@@ -386,6 +417,8 @@ export function replay(raw, settings) {
         const li = lastIns.get(key);
         if (e === s && cur !== NONE && e + 1 === cur && li && li.end === cur && ops.length === 1) E.slip[i] = 1;
         const text = T.text(s, e - s + 1);
+        // The same rewrite in the other order: the new version first, then the old one deleted right after it.
+        if (lastIs && lastIs.tab === tab && lastIs.pos + lastIs.s.length === s && isRewrite(text, lastIs.s)) { E.rewrites[i]++; lastIs = null; }
         const ids = T.removeRange(s, e - s + 1, i);
         E.delOps[i]++;
         E.del[i] += ids.length;
@@ -450,6 +483,14 @@ export function replay(raw, settings) {
     E.len[i] = len;
     const key = E.tab[i] >= 0 ? M.order[E.tab[i]] + '|' + E.uid[i] : null;
     E.cur[i] = key && cursors.has(key) ? cursors.get(key) : -1;
+  }
+
+  // What each entry left behind, and what it wrote and took back itself.
+  for (let id = 0; id < M.code.n; id++) {
+    const e = M.ins.a[id];
+    if (e < 0 || e >= n) continue;
+    if (M.del.a[id] === e) E.selfDel[e]++;
+    else if (M.src.a[id] === e) E.keep[e]++;
   }
 
   const tabs = M.order.map(id => {
