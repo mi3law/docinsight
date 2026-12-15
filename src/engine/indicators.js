@@ -8,8 +8,9 @@
 
 import { median, mean, quantile, skewness, entropy, histogram, burstiness, memory, coefVar, ksStatistic, ksPValue, sum } from './stats.js';
 
-const KIND = { TYPED: 0, CHUNK: 1, BULK: 2, BASELINE: 3, GEMINI: 4, SUGGESTION: 5, RESTORED: 6, DELETE: 7, STYLE: 8 };
+const KIND = { TYPED: 0, CHUNK: 1, BULK: 2, BASELINE: 3, GEMINI: 4, SUGGESTION: 5, RESTORED: 6, DELETE: 7, STYLE: 8, DICTATED: 10 };
 const ESSAY_WORDS = 500;
+const DICTATED_LOOK = 0.2;   // dictated share of the final text that makes dictation worth a look
 const CLASS_PERIOD_MIN = 60;
 
 const f1 = x => (Number.isFinite(x) ? (Math.round(x * 10) / 10).toLocaleString('en') : '—');
@@ -62,7 +63,32 @@ export function runIndicators(A, references) {
       ],
       rule: `One entry inserting at least ${S.bulkChars} characters and ${S.bulkWords} words. Bulk-insertion share = characters that arrived in bulk insertions and are still in the final text, over the final length.`,
       strength: 'Near-certain for a plain paste; says nothing about typing bots.',
-      falsePositives: "The student's own draft or notes brought in from elsewhere; voice typing; long quotations; templates. Internal moves are recognised by character identity and excluded.",
+      falsePositives: "The student's own draft or notes brought in from elsewhere; voice typing that writes whole sentences at once (streaming voice typing is recognised and counted under Dictation instead); long quotations; templates. Internal moves are recognised by character identity and excluded.",
+    }));
+  }
+
+  // 1a. Dictation (streaming voice typing).
+  {
+    const D = (A.dictation || []).filter(d => d.author === W);
+    const share = st.dictatedShare || 0;
+    const versions = sum(D.map(d => d.versions));
+    const gone = D.filter(d => d.remaining === 0).length;
+    out.push(ind({
+      id: 'dictation', title: 'Dictation', def: 'dictation',
+      status: !D.length ? 'ok' : share >= DICTATED_LOOK ? 'look' : 'info',
+      headline: !D.length ? 'No streaming voice typing recognised.'
+        : `${D.length} dictated passage${D.length === 1 ? '' : 's'}, ${int(st.dictationWords)} words spoken${Number.isFinite(st.dictationWpm) ? ` at about ${int(st.dictationWpm)} words per minute` : ''}; dictated text is ${pc(share)} of the final text.`,
+      values: [
+        { label: 'Dictated passages', value: int(D.length) },
+        { label: 'Share of the final text from dictation', value: pc(share) },
+        { label: 'Words spoken (last version of each passage)', value: int(st.dictationWords) },
+        { label: 'Speaking pace (words per minute, first to last passage of each session)', value: int(st.dictationWpm) },
+        { label: 'Versions the recogniser wrote', value: int(versions) },
+        { label: 'Passages deleted later', value: int(gone) },
+      ],
+      rule: `A dictated passage is a chain of edits, each deleting the last version of a phrase and writing it again longer or corrected at the same spot (at least 3 versions, at most 30 seconds apart, growing by at least 20 characters and no faster than 40 characters a second), as streaming voice typing does while the speaker talks. Worth a look when dictated text is ${Math.round(DICTATED_LOOK * 100)}% or more of the final text. Its versions are not counted as bulk insertions, typing or deletions.`,
+      strength: 'The recogniser\'s rewrites are distinctive, but they say nothing about where the words came from: composing aloud and reading a prepared text aloud look the same here. Reading tends to come out faster and steadier, with few changes afterwards beyond fixing what the recogniser misheard.',
+      falsePositives: 'A student who dictates as an accommodation or by preference; input method editors composing long phrases.',
     }));
   }
 
@@ -304,7 +330,7 @@ export function runIndicators(A, references) {
   // 10. Formatting order.
   {
     let lastText = -1, styleTotal = 0, styleAfter = 0;
-    for (const i of w) if (E.insNew[i] > 0 && K[i] <= KIND.GEMINI) lastText = i;
+    for (const i of w) if (E.insNew[i] > 0 && (K[i] <= KIND.GEMINI || K[i] === KIND.DICTATED)) lastText = i;
     for (const i of w) if (E.styleOps[i] && !(E.insAll[i] > 0)) { styleTotal += E.styleOps[i]; if (i > lastText) styleAfter += E.styleOps[i]; }
     const share = styleTotal ? styleAfter / styleTotal : NaN;
     out.push(ind({
@@ -376,10 +402,13 @@ export function runIndicators(A, references) {
     let sentenceChunks = 0, chunkChars = 0;
     for (const i of w) if ((K[i] === KIND.TYPED || K[i] === KIND.CHUNK) && E.insNew[i] >= 15 && E.insNew[i] <= 300) { sentenceChunks++; chunkChars += E.insNew[i]; }
     const typedAll = st.typed + st.chunked;
-    const dictation = sentenceChunks >= 10 && typedAll > 0 && chunkChars / typedAll >= 0.5 && st.deleted / Math.max(1, st.insertedAll) < 0.05;
+    const nd = (A.dictation || []).filter(d => d.author === W).length;
+    const sentenceLike = sentenceChunks >= 10 && typedAll > 0 && chunkChars / typedAll >= 0.5 && st.deleted / Math.max(1, st.insertedAll) < 0.05;
+    const dictation = nd > 0 || sentenceLike;
     const labels = [];
     if (ng) labels.push(`${ng} Gemini-like insertion${ng === 1 ? '' : 's'}`);
-    if (dictation) labels.push('dictation-like typing');
+    if (nd) labels.push(`${nd} dictated passage${nd === 1 ? '' : 's'} (streaming voice typing)`);
+    if (sentenceLike) labels.push('dictation-like typing');
     if (A.accepts.length) labels.push(`${A.accepts.length} suggestion accept${A.accepts.length === 1 ? '' : 's'} or same-text rewrites`);
     if (st.baselineShare > 0) labels.push(`baseline text (${pc(st.baselineShare)} of the final text)`);
     if (A.restores.length) labels.push(`${A.restores.length} restored version${A.restores.length === 1 ? '' : 's'}`);
@@ -388,10 +417,11 @@ export function runIndicators(A, references) {
       headline: labels.length ? 'Labelled: ' + labels.join('; ') + '.' : 'No special input sources recognised.',
       values: [
         { label: 'Gemini-like insertions', value: int(ng) }, { label: 'Dictation-like', value: dictation ? 'yes' : 'no' },
+        { label: 'Dictated passages (streaming voice typing)', value: int(nd) },
         { label: 'Sentence-sized entries (15–300 characters)', value: int(sentenceChunks) },
         { label: 'Suggestion accepts and same-text rewrites', value: int(A.accepts.length) }, { label: 'Restores', value: int(A.restores.length) },
       ],
-      rule: 'Gemini "Help me write": an entry whose style operations carry a spellcheck-reset type (ignore_spellcheck or suppress_feature) plus an anchor type (bookmark_range, named_range or markup). Dictation-like: 10 or more sentence-sized entries making at least half of the typed text, with deletions under 5% of insertions. Suggestion accept: the same text deleted and inserted in one entry. Baseline: the first revision, the snapshot a consolidated history starts from, or another account\'s text before the writer began.',
+      rule: 'Gemini "Help me write": an entry whose style operations carry a spellcheck-reset type (ignore_spellcheck or suppress_feature) plus an anchor type (bookmark_range, named_range or markup). Dictation-like: dictated passages (see Dictation), or 10 or more sentence-sized entries making at least half of the typed text, with deletions under 5% of insertions (voice typing that writes each sentence once). Suggestion accept: the same text deleted and inserted in one entry. Baseline: the first revision, the snapshot a consolidated history starts from, or another account\'s text before the writer began.',
       strength: 'Labels, not flags.',
       falsePositives: 'These heuristics may change with Docs releases.',
     }));

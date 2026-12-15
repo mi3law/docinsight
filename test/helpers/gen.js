@@ -107,6 +107,34 @@ export class DocGen {
   addTab(id, title) { this.wait(500); this.push({ ty: 'ac', d: [id, [1, title], [this.text.size]] }); return this.inTab(id); }
   // Turns the document into tabs, naming the first one, as Docs records it.
   nameFirstTab(title) { this.wait(300); return this.push({ ty: 'mkch', d: [[1, title]] }); }
+  // Streaming voice typing of one phrase (until the speaker pauses): the recogniser writes its guess, then replaces it
+  // with a longer one every `wordsPerUpdate` words, `perEntry` updates to an entry. `mishear` maps a word to what an
+  // interim guess shows for it (corrected in the next guess). order 'ins-first' writes the new guess before deleting the
+  // old one.
+  dictate(phrase, opts = {}) {
+    const per = opts.perEntry ?? 1, step = opts.wordsPerUpdate ?? 2, gap = opts.gapMs ?? 700;
+    const words = phrase.split(' ');
+    const guesses = [];
+    for (let k = step; k < words.length; k += step) guesses.push(words.slice(0, k).map((w, i) => (i === k - 1 && opts.mishear && opts.mishear[w]) || w).join(' '));
+    guesses.push(phrase);
+    const at = this.cur;
+    let prev = '', ops = [], updates = 0;
+    guesses.forEach((h, idx) => {
+      const del = prev ? { ty: 'ds', si: at + 1, ei: at + prev.length } : null;
+      if (opts.order === 'ins-first') { ops.push({ ty: 'is', ibi: at + 1, s: h }); if (del) ops.push({ ty: 'ds', si: at + h.length + 1, ei: at + h.length + prev.length }); }
+      else { if (del) ops.push(del); ops.push({ ty: 'is', ibi: at + 1, s: h }); }
+      this.body = this.body.slice(0, at) + h + this.body.slice(at + prev.length);
+      prev = h;
+      updates++;
+      this.wait(gap);
+      if (updates === per || idx === guesses.length - 1) {
+        this.push(this.wrap(ops.length === 1 ? ops[0] : { ty: 'mlti', mts: ops }));
+        ops = []; updates = 0;
+      }
+    });
+    this.cur = at + phrase.length;
+    return this;
+  }
   gemini(s, at = this.cur) {
     this.wait(1500);
     return this.insertRaw(s, at, [

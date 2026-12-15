@@ -63,5 +63,9 @@ export const KIND_STYLE = [
   { name: 'restored version', color: '#e87ba4', pattern: 'hline' },
   { name: 'deletion', color: '#e34948', pattern: null },
   { name: 'formatting only', color: '#b9bfcc', pattern: null },
+  { name: 'other', color: '#b9bfcc', pattern: null },
+  // The reference palette's orange slot, stacked between typed and chunk (adjacent pairs still pass the checker).
+  { name: 'dictated', color: '#f47230', pattern: 'bslash' },
 ];
-export const ORIGIN_STYLE = KIND_STYLE.slice(0, 7);
+// Origins share the kinds' styles; dictated text is origin 7 and kind 10.
+export const ORIGIN_STYLE = [...KIND_STYLE.slice(0, 7), KIND_STYLE[10]];

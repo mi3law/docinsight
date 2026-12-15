@@ -2,7 +2,7 @@
 // the `load` function it is given, analyses it in a worker, and shows the timeline, the document at the chosen step, the
 // summary, the indicators and the authors. Everything stays in this page.
 
-import { el, icon, fmtInt, fmtDateTime, fmtDuration, KIND_STYLE } from './dom.js';
+import { el, icon, fmtInt, fmtDateTime, fmtDuration, KIND_STYLE, ORIGIN_STYLE } from './dom.js';
 import { renderTimeline } from './timeline.js';
 import { renderDocument, renderMinimap, MODES, authorColor, deckChoices, deckChoiceFor } from './docview.js';
 import { summaryPanel, bulkPanel, indicatorsPanel, authorsPanel, chartsPanel, warningsBanner, defLink } from './panels.js';
@@ -243,7 +243,7 @@ export function startApp(root, opts) {
     const zoomPair = el('div', { class: 'btn-pair tl-full', role: 'group', 'aria-label': 'Zoom' }, zoomOutBtn, zoomInBtn);
     playBtn = el('button', { type: 'button', class: 'btn play-btn', on: { click: togglePlay } });
     const speedSel = el('select', { 'aria-label': 'Play speed', on: { change: e => { st.speed = Number(e.target.value); if (st.playing) { togglePlay(); togglePlay(); } } } }, SPEEDS.map(s => el('option', { value: s, selected: s === st.speed }, `${s} steps/s`)));
-    const legend = el('div', { class: 'legend tl-full' }, [0, 1, 2, 3, 4, 5, 6, 7].map(k => el('span', { class: 'key' }, el('i', { class: 'sw p-' + (KIND_STYLE[k].pattern || 'none'), style: `background-color:${KIND_STYLE[k].color}` }), KIND_STYLE[k].name)),
+    const legend = el('div', { class: 'legend tl-full' }, [0, 10, 1, 2, 3, 4, 5, 6, 7].map(k => el('span', { class: 'key' }, el('i', { class: 'sw p-' + (KIND_STYLE[k].pattern || 'none'), style: `background-color:${KIND_STYLE[k].color}` }), KIND_STYLE[k].name)),
       el('span', { class: 'key' }, el('i', { class: 'sw flagmark' }), 'flag'), defLink('steps', openDef, 'steps'));
 
     modeButtons = el('div', { class: 'seg', role: 'group', 'aria-label': 'Document view' },
@@ -394,7 +394,7 @@ export function startApp(root, opts) {
   function modeKey(A) {
     if (st.mode === 'change') return [el('span', { class: 'key' }, el('span', { class: 'add' }, 'added')), el('span', { class: 'key' }, el('span', { class: 'del' }, 'removed'))];
     if (st.mode === 'age') return [el('span', { class: 'key' }, 'older'), ...Array.from({ length: 10 }, (_, i) => el('span', { class: 'age-sw age' + i })), el('span', { class: 'key' }, 'newer (hover for the time)')];
-    if (st.mode === 'origin') return [2, 1, 3, 4, 5, 6].map(o => el('span', { class: 'key' }, el('span', { class: 'o' + o }, KIND_STYLE[o].name)));
+    if (st.mode === 'origin') return [2, 7, 1, 3, 4, 5, 6].map(o => el('span', { class: 'key' }, el('span', { class: 'o' + o }, ORIGIN_STYLE[o].name)));
     return A.users.map((u, i) => el('span', { class: 'key' }, el('span', { class: 'swatch', style: `background:${authorColor(A, i)}` }), u.name));
   }
 

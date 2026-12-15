@@ -2,7 +2,7 @@
 // suggestion, restore), finds the writer and the teacher, and computes sessions, steps, the summary statistics, the data
 // warnings and the indicators. Pure: no DOM, no network, so it runs in a Web Worker and under node:test alike.
 
-import { replay, textAt, NONE, CF, EF } from './replay.js';
+import { replay, textAt, NONE, CF, EF, isRewrite } from './replay.js';
 import { normalizeSettings, changedSettings } from './settings.js';
 import { countWords, median, sum } from './stats.js';
 import { runIndicators } from './indicators.js';
@@ -11,12 +11,21 @@ import { slidesToDocs, readingOrder, isTitleBox } from './slides.js';
 
 export const ENGINE_VERSION = 1;
 
-// Entry kinds. The order is also the stacking order of the timeline's bars.
-export const KIND = Object.freeze({ TYPED: 0, CHUNK: 1, BULK: 2, BASELINE: 3, GEMINI: 4, SUGGESTION: 5, RESTORED: 6, DELETE: 7, STYLE: 8, NONE: 9 });
-export const KIND_NAMES = ['typed', 'chunk', 'bulk insertion', 'baseline text', 'Gemini insertion', 'suggestion', 'restored version', 'deletion', 'formatting only', 'other'];
+// Entry kinds. Dictated came later, so it has the last number; the timelines list their own stacking order.
+export const KIND = Object.freeze({ TYPED: 0, CHUNK: 1, BULK: 2, BASELINE: 3, GEMINI: 4, SUGGESTION: 5, RESTORED: 6, DELETE: 7, STYLE: 8, NONE: 9, DICTATED: 10 });
+export const KIND_NAMES = ['typed', 'chunk', 'bulk insertion', 'baseline text', 'Gemini insertion', 'suggestion', 'restored version', 'deletion', 'formatting only', 'other', 'dictated'];
 // Character origins (what the origin view colours).
-export const ORIGIN = Object.freeze({ TYPED: 0, CHUNK: 1, BULK: 2, BASELINE: 3, GEMINI: 4, SUGGESTION: 5, RESTORED: 6 });
-export const ORIGIN_NAMES = ['typed', 'chunk', 'bulk insertion', 'baseline text', 'Gemini insertion', 'suggestion', 'restored version'];
+export const ORIGIN = Object.freeze({ TYPED: 0, CHUNK: 1, BULK: 2, BASELINE: 3, GEMINI: 4, SUGGESTION: 5, RESTORED: 6, DICTATED: 7 });
+export const ORIGIN_NAMES = ['typed', 'chunk', 'bulk insertion', 'baseline text', 'Gemini insertion', 'suggestion', 'restored version', 'dictated'];
+
+// Streaming voice typing writes a phrase, then replaces it with a longer or corrected version as the recogniser refines
+// its guess, over and over until the speaker pauses. These bound what counts as one such passage.
+export const DICTATION = Object.freeze({
+  linkGapMs: 30000,     // at most this long between one version of a phrase and the next
+  minUpdates: 3,        // versions written, the first included
+  maxCharsPerSec: 40,   // growth faster than any speech is not dictation
+  minGrowth: 20,        // characters the passage grows by from its first version (and at least a quarter)
+});
 
 export const LEVELS = ['session', 'minute', 'burst', 'entry'];
 export const MAX_BARS = 300;
@@ -50,22 +59,26 @@ export function analyse(raw, settingsIn = {}, context = {}) {
   if (writer < 0 && users.length) writer = 0;
   users.forEach((u, i) => { u.role = i === writer ? 'writer' : i === teacher ? 'teacher' : 'other'; });
 
-  // Entry kinds.
+  // The text each entry left behind (what it wrote minus what it took back itself), for the entries big enough to list
+  // and those that rewrote a phrase.
+  const C = r.chars;
+  const keptText = keptTexts(E, C, r.tabs, i => E.keep[i] >= settings.chunkChars || E.rewrites[i] > 0);
+
+  // Entry kinds. Sizes are what the entry left behind: a voice-typing entry may write a phrase five times over.
   const kind = new Uint8Array(n);
   let writerFirst = -1;
   for (let i = 0; i < n; i++) if (E.uid[i] === writer && E.insNew[i] > 0) { writerFirst = i; break; }
   for (let i = 0; i < n; i++) {
-    const f = E.flags[i], ins = E.insNew[i];
+    const f = E.flags[i], ins = E.insNew[i], kept = E.keep[i];
     let k;
     if (f & EF.RESTORE) k = KIND.RESTORED;
     else if (ins > 0) {
-      const text = r.newText.get(i) || '';
-      const words = ins >= settings.chunkChars ? countWords(text) : 0;
-      if ((E.rev[i] === 1 && ins >= settings.chunkChars) || (E.uid[i] !== writer && (writerFirst < 0 || i < writerFirst) && ins >= settings.chunkChars)) k = KIND.BASELINE;
+      const words = kept >= settings.chunkChars ? countWords(keptText.get(i) || '') : 0;
+      if ((E.rev[i] === 1 && kept >= settings.chunkChars) || (E.uid[i] !== writer && (writerFirst < 0 || i < writerFirst) && kept >= settings.chunkChars)) k = KIND.BASELINE;
       else if (f & EF.GEMINI) k = KIND.GEMINI;
       else if (f & EF.SUGGEST) k = KIND.SUGGESTION;
-      else if (ins >= settings.bulkChars && words >= settings.bulkWords) k = KIND.BULK;
-      else if (ins >= settings.chunkChars) k = KIND.CHUNK;
+      else if (kept >= settings.bulkChars && words >= settings.bulkWords) k = KIND.BULK;
+      else if (kept >= settings.chunkChars) k = KIND.CHUNK;
       else k = KIND.TYPED;
     } else if (E.del[i] > 0) k = KIND.DELETE;
     else if (E.insAll[i] > 0) k = KIND.TYPED;       // moved or accepted text only
@@ -74,11 +87,26 @@ export function analyse(raw, settingsIn = {}, context = {}) {
     kind[i] = k;
   }
 
+  // Dictated passages: chains of entries, each replacing the last one's version of a phrase with a longer one.
+  const dict = findDictation(E, C, r.tabs, kind, keptText, settings);
+  for (const ch of dict.chains) for (const e of ch.members) kind[e] = KIND.DICTATED;
+  // What each entry adds to the totals and the timeline. A voice-typing entry counts only what it added to the phrase,
+  // and a bulk or dictated entry not the drafts it wrote and took back within itself.
+  const added = Int32Array.from(E.insNew), removed = Int32Array.from(E.del);
+  for (let i = 0; i < n; i++) {
+    const k = kind[i];
+    if (k === KIND.BULK || k === KIND.GEMINI) { added[i] = E.keep[i]; removed[i] = Math.max(0, E.del[i] - E.selfDel[i]); }
+  }
+  for (const ch of dict.chains) for (const e of ch.members) {
+    added[e] = Math.max(0, E.keep[e] - dict.linkDel[e]);
+    removed[e] = Math.max(0, E.del[e] - E.selfDel[e] - dict.linkDel[e]);
+  }
+
   // Character origins and the final text per tab.
-  const C = r.chars;
   const origin = new Uint8Array(C.n);
   const kindToOrigin = k => (k === KIND.CHUNK ? ORIGIN.CHUNK : k === KIND.BULK ? ORIGIN.BULK : k === KIND.BASELINE ? ORIGIN.BASELINE
-    : k === KIND.GEMINI ? ORIGIN.GEMINI : k === KIND.SUGGESTION ? ORIGIN.SUGGESTION : k === KIND.RESTORED ? ORIGIN.RESTORED : ORIGIN.TYPED);
+    : k === KIND.GEMINI ? ORIGIN.GEMINI : k === KIND.SUGGESTION ? ORIGIN.SUGGESTION : k === KIND.RESTORED ? ORIGIN.RESTORED
+      : k === KIND.DICTATED ? ORIGIN.DICTATED : ORIGIN.TYPED);
   for (let id = 0; id < C.n; id++) {
     const s = C.src[id];
     let o = s < 0 ? ORIGIN.BASELINE : kindToOrigin(kind[s]);
@@ -110,21 +138,23 @@ export function analyse(raw, settingsIn = {}, context = {}) {
   const sessionOf = new Int32Array(n);
   const sessions = [];
   for (let i = 0; i < n; i++) {
-    if (i === 0 || E.t[i] - E.t[i - 1] > gapMs) sessions.push({ a: i, b: i, t0: E.t[i], t1: E.t[i], active: 0, writerEntries: 0, typed: 0, pasted: 0, sids: new Set() });
+    if (i === 0 || E.t[i] - E.t[i - 1] > gapMs) sessions.push({ a: i, b: i, t0: E.t[i], t1: E.t[i], active: 0, writerEntries: 0, typed: 0, pasted: 0, dictated: 0, sids: new Set() });
     const s = sessions[sessions.length - 1];
     s.b = i; s.t1 = E.t[i];
     sessionOf[i] = sessions.length - 1;
     if (E.uid[i] === writer) {
       s.writerEntries++;
       s.sids.add(E.sid[i]);
-      if (kind[i] === KIND.BULK || kind[i] === KIND.GEMINI) s.pasted += E.insNew[i]; else if (kind[i] <= KIND.CHUNK) s.typed += E.insNew[i];
+      if (kind[i] === KIND.BULK || kind[i] === KIND.GEMINI) s.pasted += added[i];
+      else if (kind[i] === KIND.DICTATED) s.dictated += added[i];
+      else if (kind[i] <= KIND.CHUNK) s.typed += E.insNew[i];
     }
     if (i > 0 && E.t[i] - E.t[i - 1] <= gapMs) s.active += E.t[i] - E.t[i - 1];
   }
   for (const s of sessions) { s.sessionIds = s.sids.size; delete s.sids; }
 
   // The writer's totals.
-  let typed = 0, chunked = 0, pasted = 0, gemini = 0, deleted = 0, insertedAll = 0, active = 0, writerEntries = 0, prevW = -1;
+  let typed = 0, chunked = 0, pasted = 0, gemini = 0, dictated = 0, deleted = 0, insertedAll = 0, active = 0, writerEntries = 0, prevW = -1;
   const hours = new Array(24).fill(0);
   for (let i = 0; i < n; i++) {
     if (E.uid[i] !== writer) continue;
@@ -132,10 +162,11 @@ export function analyse(raw, settingsIn = {}, context = {}) {
     const k = kind[i];
     if (k === KIND.TYPED) typed += E.insNew[i];
     else if (k === KIND.CHUNK) chunked += E.insNew[i];
-    else if (k === KIND.BULK) pasted += E.insNew[i];
-    else if (k === KIND.GEMINI) gemini += E.insNew[i];
-    deleted += E.del[i];
-    insertedAll += E.insNew[i];
+    else if (k === KIND.BULK) pasted += added[i];
+    else if (k === KIND.GEMINI) gemini += added[i];
+    else if (k === KIND.DICTATED) dictated += added[i];
+    deleted += removed[i];
+    insertedAll += added[i];
     if (prevW >= 0 && E.t[i] - E.t[prevW] <= gapMs) active += E.t[i] - E.t[prevW];
     hours[new Date(E.t[i]).getHours()]++;
     prevW = i;
@@ -143,13 +174,24 @@ export function analyse(raw, settingsIn = {}, context = {}) {
 
   // Bulk insertions, chunks, moves, Gemini insertions: the list the summary shows.
   const listEntry = i => {
-    const text = r.newText.get(i) || '';
+    const text = keptText.get(i) || r.newText.get(i) || '';
     const remaining = remainingBySrc.get(i) || 0;
     return {
-      entry: i, t: E.t[i], kind: kind[i], chars: E.insNew[i], words: countWords(text), firstLine: firstLine(text), text,
+      entry: i, t: E.t[i], kind: kind[i], chars: E.keep[i], words: countWords(text), firstLine: firstLine(text), text,
       remaining, shareOfFinal: finalLen ? remaining / finalLen : 0, author: E.uid[i], tab: E.tab[i], session: sessionOf[i],
     };
   };
+  // A dictated passage: listed by its last version, the one the recogniser settled on.
+  const dictation = dict.chains.map(ch => {
+    const L = ch.last, text = keptText.get(L) || '';
+    const remaining = sum(ch.members.map(e => remainingBySrc.get(e) || 0));
+    return {
+      entry: L, first: ch.first, t: E.t[L], t0: ch.t0, t1: ch.t1, kind: KIND.DICTATED, chars: E.keep[L], words: countWords(text),
+      firstLine: firstLine(text), text, versions: ch.updates, entries: ch.members.length,
+      remaining, shareOfFinal: finalLen ? remaining / finalLen : 0, author: E.uid[L], tab: E.tab[L], session: sessionOf[L],
+    };
+  });
+  const writerDictation = dictation.filter(d => d.author === writer);
   const bulk = [], chunks = [], moves = [], copies = [], accepts = [], restores = [], suggestions = [];
   for (let i = 0; i < n; i++) {
     const k = kind[i];
@@ -179,6 +221,19 @@ export function analyse(raw, settingsIn = {}, context = {}) {
     }
   }
 
+  // Speaking pace: the writer's dictated words over the time from each session's first dictated passage to its last.
+  let dictWords = 0, dictMs = 0;
+  {
+    const bySession = new Map();
+    for (const d of writerDictation) {
+      dictWords += d.words;
+      const s = bySession.get(d.session);
+      if (!s) bySession.set(d.session, { t0: d.t0, t1: d.t1 });
+      else { s.t0 = Math.min(s.t0, d.t0); s.t1 = Math.max(s.t1, d.t1); }
+    }
+    for (const s of bySession.values()) dictMs += s.t1 - s.t0;
+  }
+
   const granularity = measureGranularity(E, kind, writer, settings, coarse);
   const levels = {};
   for (const L of LEVELS) levels[L] = groupSteps(E, L, 0, n - 1, settings);
@@ -189,11 +244,14 @@ export function analyse(raw, settingsIn = {}, context = {}) {
     writerFirstEdit: null, writerLastEdit: null,
     sessions: sessions.filter(s => s.writerEntries > 0).length, sessionIds: new Set([...Array(n).keys()].filter(i => E.uid[i] === writer).map(i => E.sid[i])).size,
     activeMs: active, calendarDays: n ? Math.floor((startOfDay(E.t[last]) - startOfDay(E.t[0])) / 86400000) + 1 : 0,
-    typed, chunked, pasted, gemini, deleted, insertedAll, writerEntries,
+    typed, chunked, pasted, gemini, dictated, deleted, insertedAll, writerEntries,
     finalLength: finalLen, finalWords, editRatio: finalLen ? insertedAll / finalLen : NaN,
     pasteShare: finalLen ? (finalByOrigin[ORIGIN.BULK] + finalByOrigin[ORIGIN.GEMINI]) / finalLen : 0,
     bulkShare: finalLen ? finalByOrigin[ORIGIN.BULK] / finalLen : 0,
     geminiShare: finalLen ? finalByOrigin[ORIGIN.GEMINI] / finalLen : 0,
+    dictatedShare: finalLen ? finalByOrigin[ORIGIN.DICTATED] / finalLen : 0,
+    dictationPassages: writerDictation.length, dictationWords: dictWords,
+    dictationWpm: dictMs >= 60000 ? dictWords / (dictMs / 60000) : NaN,
     baselineShare: finalLen ? baselineChars / finalLen : 0, baselineWordsAtStart, baselineEntryChars,
     finalByOrigin, hours,
     fastestMinuteChars: best, fastestMinuteWpm: best / 5, fastestMinuteAt: bestAt >= 0 ? E.t[bestAt] : null,
@@ -210,8 +268,8 @@ export function analyse(raw, settingsIn = {}, context = {}) {
       timeZone: context.timeZone || safeTimeZone(), big: n > BIG_HISTORY,
     },
     settings, changedSettings: changedSettings(settings),
-    users, writer, teacher, tabs, deck, chars: C, origin, entries: E, kind, sessionOf, sessions,
-    newText: r.newText, bulk, chunks, moves, copies, accepts, restores, suggestions,
+    users, writer, teacher, tabs, deck, chars: C, origin, entries: E, kind, added, removed, sessionOf, sessions,
+    newText: r.newText, bulk, chunks, dictation, moves, copies, accepts, restores, suggestions,
     stats, granularity, levels, defaultLevel, warnings, anomalies: r.anomalies,
     opTypes: deck ? deck.ops : r.opTypes, styleTypes: r.styleTypes,
   };
@@ -266,6 +324,86 @@ function buildDeck(d, tabs, C) {
     }
   }
   return { slides, orders: d.orders, other, tabSlide, ops: d.ops, unknownOps: d.unknownOps };
+}
+
+const codesToString = codes => { let s = ''; for (let i = 0; i < codes.length; i += 8192) s += String.fromCharCode.apply(null, codes.slice(i, i + 8192)); return s; };
+
+// For each entry `want` picks, the new characters it wrote that were still there when it ended, in document order.
+export function keptTexts(E, C, tabs, want) {
+  const pick = new Uint8Array(E.n);
+  for (let i = 0; i < E.n; i++) if (E.keep[i] > 0 && want(i)) pick[i] = 1;
+  const codes = new Map();
+  for (const t of tabs) for (const id of t.seq) {
+    const e = C.ins[id];
+    if (e < 0 || !pick[e] || C.src[id] !== e || C.del[id] === e) continue;
+    let a = codes.get(e);
+    if (!a) codes.set(e, a = []);
+    a.push(C.code[id]);
+  }
+  const out = new Map();
+  for (const [e, a] of codes) out.set(e, codesToString(a));
+  return out;
+}
+
+const TEXT_KIND = k => k === KIND.TYPED || k === KIND.CHUNK || k === KIND.BULK;
+
+// Streaming voice typing (Docs' Voice typing and the dictation built into computers and phones): the recogniser writes
+// its guess at the phrase being spoken and keeps replacing it with a longer or corrected one until the speaker pauses, so
+// every update deletes the last version and writes the phrase again. A chain links each entry to the earlier one whose
+// text it deleted and rewrote at the same spot (same author, within DICTATION.linkGapMs); one entry may hold several
+// updates itself. A chain is a dictated passage when it wrote at least DICTATION.minUpdates versions, ended with at least
+// a chunk's worth of text, grew from its first version, and grew no faster than speech. A paste replaced by a corrected
+// paste does not grow; a backspaced typo or an autocorrected word is not a rewrite (replay.js, isRewrite).
+// Returns { chains: [{ members, first, last, t0, t1, updates, chars }], linkDel }: linkDel[i] = characters entry i
+// deleted from the previous version in its chain.
+export function findDictation(E, C, tabs, kind, keptText, settings) {
+  const n = E.n;
+  const linkDel = new Int32Array(n);
+  const cand = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (E.rewrites[i] > 0 && E.keep[i] > 0 && TEXT_KIND(kind[i])) cand[i] = 1;
+  // What each candidate deleted, by the entry that had written it.
+  const delFrom = new Map();
+  for (const t of tabs) for (const id of t.seq) {
+    const d = C.del[id];
+    if (d === NONE || d < 0 || d >= n || !cand[d]) continue;
+    const j = C.ins[id];
+    if (j < 0 || j === d) continue;
+    let m = delFrom.get(d);
+    if (!m) delFrom.set(d, m = new Map());
+    let a = m.get(j);
+    if (!a) m.set(j, a = []);
+    a.push(C.code[id]);
+  }
+  const prev = new Int32Array(n).fill(-1), next = new Int32Array(n).fill(-1);
+  for (const d of [...delFrom.keys()].sort((x, y) => x - y)) {
+    let j = -1, best = null;
+    for (const [k, a] of delFrom.get(d)) if (!best || a.length > best.length) { j = k; best = a; }
+    if (j < 0 || next[j] >= 0 || E.uid[j] !== E.uid[d] || !TEXT_KIND(kind[j]) || !(E.keep[j] > 0)) continue;
+    const gap = E.t[d] - E.t[j];
+    if (gap < 0 || gap > DICTATION.linkGapMs || best.length < 0.8 * E.keep[j]) continue;
+    if (!isRewrite(codesToString(best), keptText.get(d) || '')) continue;
+    prev[d] = j; next[j] = d; linkDel[d] = best.length;
+  }
+  const chains = [];
+  for (let i = 0; i < n; i++) {
+    if (prev[i] >= 0 || !TEXT_KIND(kind[i])) continue;
+    if (next[i] < 0 && !(E.rewrites[i] >= 2 && E.selfDel[i] > 0)) continue;
+    const members = [i];
+    let last = i;
+    while (next[last] >= 0) { last = next[last]; members.push(last); }
+    let updates = 1;
+    for (const e of members) updates += E.rewrites[e];
+    const start = E.firstIns[i], chars = E.keep[last];
+    const grew = chars >= start + Math.max(DICTATION.minGrowth, 0.25 * start);
+    const secs = (E.t[last] - E.t[i]) / 1000;
+    const tooFast = members.length > 1 && (secs <= 0 ? chars - E.keep[i] > DICTATION.maxCharsPerSec : (chars - E.keep[i]) / secs > DICTATION.maxCharsPerSec);
+    if (updates < DICTATION.minUpdates || chars < settings.chunkChars || !grew || tooFast) {
+      for (const e of members) linkDel[e] = 0;
+      continue;
+    }
+    chains.push({ members, first: i, last, t0: E.t[i], t1: E.t[last], updates, chars });
+  }
+  return { chains, linkDel };
 }
 
 function startOfDay(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
@@ -344,8 +482,8 @@ export function stepBars(A, ends, from) {
     const ins = new Array(KIND_NAMES.length).fill(0);
     let del = 0, style = 0, flags = 0, bulk = false, authors = 0, copied = 0;
     for (let i = a; i <= b; i++) {
-      ins[A.kind[i]] += E.insNew[i];
-      del += E.del[i]; style += E.styleOps[i]; flags |= E.flags[i];
+      ins[A.kind[i]] += A.added ? A.added[i] : E.insNew[i];
+      del += A.removed ? A.removed[i] : E.del[i]; style += E.styleOps[i]; flags |= E.flags[i];
       if (E.flags[i] & EF.COPY) copied += E.insAll[i] - E.insNew[i];
       if (A.kind[i] === KIND.BULK || A.kind[i] === KIND.GEMINI) bulk = true;
       authors |= 1 << Math.min(30, E.uid[i]);
@@ -403,6 +541,8 @@ export function summaryPoints(A) {
   if (A.deck) parts.push(`The presentation has ${A.deck.slides.filter(x => !x.deleted).length} slide${A.deck.slides.filter(x => !x.deleted).length === 1 ? '' : 's'}${A.copies.length ? `; ${A.copies.length} edit${A.copies.length === 1 ? '' : 's'} copied existing text (a duplicated slide or text box), which is not counted as new writing` : ''}.`);
   if (nb) parts.push(`${nb} bulk insertion${nb === 1 ? '' : 's'} (${A.settings.bulkChars} or more characters arriving in one edit) brought in text that makes up ${pct(s.bulkShare)} of the final ${noun}.`);
   else parts.push('No single edit inserted a large amount of text at once.');
+  const nd = s.dictationPassages || 0;
+  if (nd) parts.push(`${nd} passage${nd === 1 ? ' was' : 's were'} dictated with streaming voice typing (each phrase written again and again as the recogniser refined it), making up ${pct(s.dictatedShare)} of the final ${noun}.`);
   if (ng) parts.push(`${ng} insertion${ng === 1 ? '' : 's'} carry the signature of Gemini in Docs.`);
   if (s.baselineShare > 0) parts.push(`${pct(s.baselineShare)} of the final text was already present at the start of the history.`);
   const ph = A.indicators.find(x => x.id === 'placeholders');

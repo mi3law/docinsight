@@ -96,7 +96,14 @@ A **bulk insertion** is one save that inserted at least 150 characters and 20 wo
 clipboard, so DocInsight says "bulk insertion"; a paste is the usual cause, but every flag lists the legitimate ones: the
 student's own draft pasted in, voice typing, Gemini in Docs, a template or a copied document, a restored version.
 Smaller insertions (40 to 149 characters) are listed as **chunks**, never flagged. Text cut and pasted within the
-document keeps its identity and is not counted.
+document keeps its identity and is not counted. Sizes are what a save left in the document, not everything it wrote.
+
+**Dictated passages** come from streaming voice typing (Docs' Tools > Voice typing, or the dictation built into
+computers and phones): the recogniser writes each phrase and rewrites it, longer or corrected, until the speaker pauses,
+which other tools count as dozens of pastes. DocInsight recognises the rewrites, counts each phrase once as dictated
+text, quotes it in its last version, and leaves the earlier versions out of the bulk insertions, typing and deletions.
+Dictation is worth a look when it makes up a fifth or more of the final text: it shows the words were spoken, not where
+they came from, so a student reading a prepared text aloud looks the same as one composing aloud.
 
 **Placeholders and Markdown marks** are also listed: fill-in fields such as `[Your Name]` or `**Your Name**`, and
 formatting written out as characters, such as `**bold**` or `## Heading`. Both are common in text copied from a template
