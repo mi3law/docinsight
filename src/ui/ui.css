@@ -105,6 +105,8 @@ html { scroll-padding-top: calc(var(--head-h, 0px) + var(--dock-h, 0px)); }
 .tl-svg { display: block; }
 .tl-axis { stroke: var(--line-2); stroke-width: 1; }
 .tl-session { stroke: var(--line-2); stroke-dasharray: 3 3; }
+.tl-day { stroke: var(--muted); stroke-width: 1.5; }
+.tl-day-label { font-size: 10px; font-weight: 600; fill: var(--muted); }
 .tl-break { stroke: var(--muted); stroke-width: 1.5; }
 .tl-cur { fill: none; stroke: var(--ink); stroke-width: 1.5; rx: 3; }
 .tl-range { fill: var(--accent); fill-opacity: .12; }
@@ -137,6 +139,8 @@ html { scroll-padding-top: calc(var(--head-h, 0px) + var(--dock-h, 0px)); }
 .sw.p-vline { background-image: repeating-linear-gradient(90deg, rgba(255,255,255,.8) 0 1px, transparent 1px 4px); }
 .sw.p-hline { background-image: repeating-linear-gradient(0deg, rgba(255,255,255,.8) 0 1px, transparent 1px 4px); }
 .sw.p-bslash { background-image: repeating-linear-gradient(45deg, rgba(255,255,255,.8) 0 1.5px, transparent 1.5px 5px); }
+.sw-line { display: inline-block; flex: none; }
+.timeline[data-axis="clock"] .key-session { display: none; }
 .sw.flagmark { width: 0; height: 0; border-radius: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 9px solid var(--flag); }
 
 /* Document */

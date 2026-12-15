@@ -2,7 +2,7 @@
 // the `load` function it is given, analyses it in a worker, and shows the timeline, the document at the chosen step, the
 // summary, the indicators and the authors. Everything stays in this page.
 
-import { el, icon, fmtInt, fmtDateTime, fmtDuration, KIND_STYLE, ORIGIN_STYLE } from './dom.js';
+import { el, svg, icon, fmtInt, fmtDateTime, fmtDuration, KIND_STYLE, ORIGIN_STYLE } from './dom.js';
 import { renderTimeline } from './timeline.js';
 import { renderDocument, renderMinimap, MODES, authorColor, deckChoices, deckChoiceFor } from './docview.js';
 import { summaryPanel, bulkPanel, indicatorsPanel, authorsPanel, chartsPanel, warningsBanner, defLink } from './panels.js';
@@ -25,6 +25,9 @@ const PLAY_LABELS = ['Play timeline', 'Pause timeline'];
 const HIDE_KEY = 'docinsight:timeline-hidden', DOC_KEY = 'docinsight:document-collapsed', SIDE_KEY = 'docinsight:summary-collapsed';
 const readFlag = key => { try { return localStorage.getItem(key) === '1'; } catch { return false; } };
 const saveFlag = (key, v) => { try { v ? localStorage.setItem(key, '1') : localStorage.removeItem(key); } catch { /* not remembered */ } };
+// A legend key for one of the timeline's vertical lines, drawn with the timeline's own class.
+const lineKey = (cls, name, keyCls) => el('span', { class: 'key' + (keyCls ? ' ' + keyCls : '') },
+  svg('svg', { width: 6, height: 14, class: 'sw-line', 'aria-hidden': 'true' }, svg('line', { x1: 3, x2: 3, y1: 0, y2: 14, class: cls })), name);
 
 // opts: { mode: 'extension' | 'popout' | 'web' | 'record', context: { title, href, docId, teacherUid, timeZone },
 //   load({ onProgress, signal }) -> raw, notes, store: { getSettings, setSettings, getMe, setMe }, actions: { close, popOut, diagnostics, back } }
@@ -248,7 +251,8 @@ export function startApp(root, opts) {
     playBtn = el('button', { type: 'button', class: 'btn play-btn', on: { click: togglePlay } });
     const speedSel = el('select', { 'aria-label': 'Play speed', on: { change: e => { st.speed = Number(e.target.value); if (st.playing) { togglePlay(); togglePlay(); } } } }, SPEEDS.map(s => el('option', { value: s, selected: s === st.speed }, `${s} steps/s`)));
     const legend = el('div', { class: 'legend tl-full' }, [0, 10, 1, 2, 3, 4, 5, 6, 7].map(k => el('span', { class: 'key' }, el('i', { class: 'sw p-' + (KIND_STYLE[k].pattern || 'none'), style: `background-color:${KIND_STYLE[k].color}` }), KIND_STYLE[k].name)),
-      el('span', { class: 'key' }, el('i', { class: 'sw flagmark' }), 'flag'), defLink('steps', openDef, 'steps'));
+      el('span', { class: 'key' }, el('i', { class: 'sw flagmark' }), 'flag'),
+      lineKey('tl-session', 'new session', 'key-session'), lineKey('tl-day', 'new day'), defLink('steps', openDef, 'steps'));
 
     modeButtons = el('div', { class: 'seg', role: 'group', 'aria-label': 'Document view' },
       MODES.map(m => el('button', { type: 'button', class: 'seg-btn', 'data-mode': m.id, title: `${m.label} (${m.key})`, on: { click: () => { st.mode = m.id; update(false); } } }, `${m.key} ${m.label}`)));
@@ -549,6 +553,7 @@ export function startApp(root, opts) {
     zoomOutBtn.disabled = !st.zoom;
     zoomInBtn.disabled = !zoomInRange();
     for (const b of axisButtons.children) b.setAttribute('aria-pressed', String(b.dataset.axis === st.axis));
+    timeline.dataset.axis = st.axis;
     for (const b of modeButtons.children) b.setAttribute('aria-pressed', String(b.dataset.mode === st.mode));
 
     const lo = st.rangeFrom != null ? Math.min(st.rangeFrom, st.cur) : st.cur, hi = st.rangeFrom != null ? Math.max(st.rangeFrom, st.cur) : st.cur;
